@@ -22,6 +22,14 @@ them a once-in-a-lifetime or event-only find. This plan does three things:
   - robots: inside `$val *= $ratio * $yieldMult` (`CompleteRobotGatheringHandler.php:247`).
 - Tutorial gather (`GatherTips.php:162-200`) bypasses this point, but it cannot yield relics (they need level 55+).
   It is not touched.
+- Rounding below 1.0: plain `round()` would always drop a short gather's 0.4 relic to 0 (systematic under-yield).
+  When the multiplier is below 1.0, the relic amount is rounded stochastically (floor + chance of the fraction), so
+  the expected yield is exactly proportional. At 1.0 (and above) the existing `round()` runs unchanged.
+- Other paths: recon did not trace `MarchingTaskHandler`, `CompleteRobotExplorationHandler`, `StrategicLootHandler`,
+  `ToolkitHandler`. S1 greps every path that credits `character_resources` and states, per path, whether it can
+  credit 69/70/71 as gather; a gather-like path that can gets the same helper. The event drop and boss loot are not
+  gather and stay outside the lever (option A: «relic gather yield»).
+- Cross-check (Sonnet, 2026-11-28) asked for these two points and for plainer texts; applied.
 
 **The key**
 - Category `resources`, float. Default 1.0; recommended 0.1–1.0; hard limits 0.0–2.0.
@@ -46,7 +54,7 @@ them a once-in-a-lifetime or event-only find. This plan does three things:
   - collection: «Трофеи самых глубоких пещер: за ними спускаются только закалённые выжившие. Здесь они останутся навсегда.»; theme «Трофеи ветеранов»;
   - title: «Собрал коллекцию «Сокровища глубин» — трофеи самых глубоких пещер.»;
   - cave page: «самый дорогой трофей пещер — его добывают выжившие с сотого уровня»; «— добыча глубоких залов для выживших с 75 уровня»;
-  - event post: «дорогие трофеи глубоких залов — те, за которыми ветераны спускаются часами»; its closing «то, что недоступно другим» → «то, за чем другие спускаются часами».
+  - event post: «трофеи глубоких залов — те же, что ветераны добывают в пещерах»; its closing «то, что недоступно другим» → «то, что обычно достаётся только ветеранам».
 - The builder may polish the style; the facts stay as written here.
 - The canon HTML files in `app/Data/site_canon/` are edited in the same commit.
 
@@ -79,7 +87,8 @@ them a once-in-a-lifetime or event-only find. This plan does three things:
     - the helper returns the key's value for 69/70/71 and 1.0 for any other resource;
     - a robot run with the key at 0.25 brings ≈¼ of the relics and the same non-relic amounts as at 1.0;
     - with the key absent or at 1.0, the result is identical to today;
-    - a character gather with the key at 0.5 halves the relic amount before rounding; other resources are unchanged.
+    - a character gather with the key at 0.5 halves the relic amount before rounding; other resources are unchanged;
+    - stochastic rounding: amount 0.4 over many seeded runs averages ≈0.4 (not 0); at 1.0 no randomness is added.
     These fail today because there is no helper and no key.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Player/Gather/GatherFormulaServiceTest.php tests/database/RobotGatheringRelativeAwardTest.php tests/database/GatherFloorInterruptTest.php tests/database/BiomeGatherProfileServiceTest.php tests/database/GatherCreditUpsertTest.php` + phpstan + `php -l` of the migration
 - [ ] S2 Honest relic texts in game and on the site - asks: 4, 5
