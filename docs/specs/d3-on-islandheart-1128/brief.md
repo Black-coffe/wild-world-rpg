@@ -15,12 +15,17 @@ ROADMAP tail: «текст `GameSettings` в `W13SeedIslandHeartSpawnGameSetting
 Announcement of forks (D3-ON.1, held) goes out together with this one.
 
 ## Answers
-<empty for now>
+- 2026-11-28, gold: «Halve to 22,500 (Recommended)» — "Both positions together: 2,500 + 4,000 + 6,000 + 10,000. One migration on quests.reward, no new code; the amounts stay editable in admin (quest rows). Downside: still a payout for levels rather than actions, just smaller."
+- 2026-11-28, respawn: «48 h for «Сердце» only (Recommended)» — "A narrow change: the generator respects `respawn_time` only for IslandHeart, so the texts «редкое» / 48 h become true. One object in the world (max_spawns=1). Bunker and the others keep their current behaviour. Downside: a special case in the generator; the others go to a separate defect."
+- Prod facts (SELECT 2026-11-28): 16 active (14 d) characters at L≥20, 49 in total; world gold 270M; Heart `contents` already fixed by H6.
 
 ## Asks
-1. The owner decides the chain's gold (amount or limit) before the flip; the decision is applied and recorded.
+1. The chain pays 22,500 in total: 2,500 on discovery, 4,000 at L25, 6,000 at L28, 10,000 for the chosen finale path.
 2. With `max_spawns` above 0, an «Сердце острова» object appears in the world where the design says, and a player
    can find it and start the chain; the L20 gate holds and a lower player sees a lock with the reason.
+2a. At most one Heart exists at a time (`max_spawns`=1), and after it is looted the next one appears only after its
+   `respawn_time` (48 h); other strategic objects keep their current respawn.
+2b. Concurrent taps on «Обыскать» can never pay the chain's gold twice.
 3. Every step of the chain L20→30 completes and pays what the quest says; the finale fork (three paths) works with
    the D3-ON.1 preview → confirm in both clients.
 4. Every reward promised in texts (`GameSettings` texts, quest texts, guide, tips, lore) matches what the code pays
