@@ -19,3 +19,24 @@ TESTS: vendor/bin/phpunit --no-coverage --no-progress <8 files from dispatch> ->
 - [minor] [ask 4] The cave page intro still says «добывают руду, кристаллы, драгоценные камни и редчайшие реликвии», app/Data/site_canon/syre-biom-peshhery-i-podzemelja-vot-spisok-syrja-kotoroe-mozhet-byt-najdeno-i-ispolzovano.html:1. Smallest fix: one more pair in the cave-post replace map and the canon file («редчайшие реликвии» → «трофеи ветеранов»). Test: `assertStringNotContainsString('редчайшие реликвии', $post)` in `RelicHonestTextsMigrationTest`.
 
 Owner: one more round - "Fix both, round 2 (Recommended)", 2026-11-28
+
+## Round 2 - 2026-11-28 - head a436852044e4e49b2d153d8ba108ab0c8f603774
+
+VERDICT: PASS
+TESTS: vendor/bin/phpunit --no-coverage --no-progress <8 dispatched files> -> pass, 65 tests, 20652 assertions, 1 skipped (BiomeGatherProfileServiceTest::testAllSignatureScarceResourcesAreAvailableInBiome: empty local resources table, untouched by this branch), 1 PHPUnit deprecation
+
+## Asks
+1. delivered: one key `gather.relic_yield_multiplier`, default 1.0, soft 0.1–1.0, hard 0.0–2.0, all four texts, category `resources`, app/Database/Migrations/2027-01-04-100000_SeedRelicYieldMultiplier.php:26
+2. delivered: at 1.0 the last step is the previous `round()`, app/Services/Player/Gather/GatherFormulaService.php:57; covered by GatherRelicYieldTest and RobotGatheringRelativeAwardTest
+3. delivered: multiplier applies only to ids 69/70/71 on both paths, GatherFormulaService.php:45, GatherTaskHandler.php:599, CompleteRobotGatheringHandler.php:252
+4. delivered: collection, title and both site posts rewritten; the cave intro no longer says «редчайшие реликвии», RelicHonestTexts.php:72; no «редчайш» left in either canon file
+5. delivered: texts are changed in the shared DB rows that both clients read; unchanged since round 1
+6. delivered: guide and tips verdicts are now in the ADR-198 amendment, both «нет — потому что…», ADR-198…:75
+7. delivered: no write to player stock
+
+## Findings
+(none)
+
+## Past findings (round 2 and later)
+F1: fixed - ADR-198 amendment carries the guide and tips verdicts (vault 2e6d1ed)
+F2: fixed - pair «редчайшие реликвии» → «трофеи ветеранов» in the cave-post map and canon file; assertion at tests/database/RelicHonestTextsMigrationTest.php:124 passes
