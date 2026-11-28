@@ -11,11 +11,14 @@ use App\Models\CharacterModel;
 use App\Models\CraftedItemsLogModel;
 use App\Models\CraftedItemsModel;
 use App\Models\QuestModel;
-use App\Models\QuestStepsModel;
 use App\Models\ResourceModel;
 use App\Models\TelegramUserModel;
+use App\Services\Db\ConditionalWriteService;
+use App\Services\Db\WriteOutcome;
 use App\Services\Endgame\EndgameProgressionService;
 use App\Services\Inventory\WeaponGrantService;
+use CodeIgniter\Database\BaseResult;
+use Config\Database;
 
 /**
  * v0.51.109 — Strategic objects content phase (Bunker / Technopark / GhostCity).
@@ -39,6 +42,13 @@ use App\Services\Inventory\WeaponGrantService;
 )]
 class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInterface
 {
+    /**
+     * d3-on-islandheart-1128 S1 — объекты, поиск которых закрыт ниже `min_level` их корневого квеста
+     * `StrategicCapture<name_en>`. Только «Сердце острова»: оно одно в мире и уходит на 48 ч, поэтому
+     * низкоуровневый игрок не должен его сжечь. Остальные стратегические объекты — без гейта.
+     */
+    private const LEVEL_GATED = ['IslandHeart'];
+
     private TelegramUserModel $telegramUserModel;
     private CraftedItemsLogModel $craftedItemsLogModel;
     private CraftedItemsModel $craftedItemsModel;
@@ -47,7 +57,6 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
     private CharacterModel $characterModel;
     private EndgameProgressionService $endgameService;
     private QuestModel $questModel;
-    private QuestStepsModel $questStepsModel;
     private WeaponGrantService $weaponGrantService;
 
     public function __construct()
@@ -60,7 +69,6 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
         $this->characterModel           = new CharacterModel();
         $this->endgameService           = new EndgameProgressionService();
         $this->questModel               = new QuestModel();
-        $this->questStepsModel          = new QuestStepsModel();
         $this->weaponGrantService       = new WeaponGrantService();
     }
 
@@ -73,6 +81,13 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
         // на входе: массив-вызовы не затронуты (is_object=false → ветка пропускается).
         if (is_object($character) && method_exists($character, 'toArray')) {
             $character = $character->toArray();
+        }
+
+        // d3-on-islandheart-1128 S1: гейт уровня до любого лута — объект не трогаем, он остаётся тем, кто дорос.
+        $lock = $this->levelLock($object, $character);
+        if ($lock !== null) {
+            $this->sendLevelLockMessage($object, $character, $lock['min_level'], $lock['level']);
+            return;
         }
 
         $requiredTools = json_decode($object['discovery_tools'] ?? '[]', true) ?: [];
@@ -305,34 +320,12 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
             return;
         }
 
-        // V12 (ADR-037): авто-создаём шаг, если его нет (раньше требовался
-        // pre-existing step → strategic-квесты были непроходимы, dead start-кнопка).
-        // Discovery теперь сам стартует И завершает capture-квест.
-        $step = $this->questStepsModel
-            ->where('quest_id', $questId)
-            ->where('character_id', $characterId)
-            ->first();
-
-        if (is_array($step) && !empty($step['is_completed'])) {
-            return; // уже завершён — без повторной награды.
-        }
-
-        if (!is_array($step)) {
-            $this->questStepsModel->insert([
-                'quest_id'     => $questId,
-                'character_id' => $characterId,
-                'step_order'   => 1,
-                'description'  => $titleRu,
-                'is_completed' => 1,
-            ]);
-        } else {
-            $stepId = is_numeric($step['id'] ?? null) ? (int) $step['id'] : 0;
-            $this->questStepsModel->update($stepId, ['is_completed' => 1]);
-        }
-
-        // Reward gold per quests.reward column.
-        if ($reward > 0) {
-            $this->characterModel->increaseGold($characterId, $reward);
+        // V12 (ADR-037): discovery сам стартует И завершает capture-квест (шаг создаётся, если его нет).
+        // d3-on-islandheart-1128 S1 (ask 2b): золото платится только тому, чья запись шага легла —
+        // вставка завершённого шага через UNIQUE (quest_id, character_id), иначе условный перевод
+        // открытого шага 0→1. Параллельный тап получает 0 строк и не платит.
+        if (! $this->claimCaptureStep($questId, $characterId, $titleRu, $reward)) {
+            return; // уже завершён (раньше или параллельно) — без повторной награды.
         }
 
         // Endgame score for quest completion (+100).
@@ -342,6 +335,126 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
         (new \App\Services\Quest\QuestChainService())->advanceChain($characterId, $titleEn);
 
         log_message('info', "[StrategicLootHandler] Auto-completed quest {$titleEn} for char_id={$characterId} (+{$reward} gold)");
+    }
+
+    /**
+     * d3-on-islandheart-1128 S1 — шаг capture-квеста завершён ЭТИМ вызовом, и в той же транзакции
+     * начислена награда. false — шаг уже был завершён (повторный поиск или параллельный тап).
+     */
+    private function claimCaptureStep(int $questId, int $characterId, string $titleRu, int $reward): bool
+    {
+        $db = Database::connect();
+        $db->transBegin();
+
+        try {
+            $now     = date('Y-m-d H:i:s');
+            $outcome = (new ConditionalWriteService($db))->insertUnique('quest_steps', [
+                'quest_id'     => $questId,
+                'character_id' => $characterId,
+                'step_order'   => 1,
+                'description'  => $titleRu,
+                'is_completed' => 1,
+                'created_at'   => $now,
+                'updated_at'   => $now,
+            ]);
+
+            $claimed = $outcome === WriteOutcome::Applied;
+            if (! $claimed) {
+                // Строка пары уже есть: квест начат из «Доступных» (шаг открыт) или уже завершён.
+                $db->query(
+                    'UPDATE ' . $db->prefixTable('quest_steps')
+                    . ' SET is_completed = 1, updated_at = ? WHERE quest_id = ? AND character_id = ? AND is_completed = 0',
+                    [$now, $questId, $characterId]
+                );
+                $claimed = $db->affectedRows() === 1;
+            }
+
+            if ($claimed && $reward > 0 && ! $this->characterModel->increaseGold($characterId, $reward)) {
+                $claimed = false;
+            }
+
+            if (! $claimed || $db->transStatus() === false) {
+                $db->transRollback();
+                $db->resetTransStatus();
+
+                return false;
+            }
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+
+            throw $e;
+        }
+
+        return true;
+    }
+
+    /**
+     * d3-on-islandheart-1128 S1 — порог из строки корневого квеста (`min_level`), уровень — свежий из БД.
+     *
+     * @param array<string, mixed> $object
+     * @param array<string, mixed> $character
+     * @return array{min_level: int, level: int}|null null — поиск открыт
+     */
+    private function levelLock(array $object, array $character): ?array
+    {
+        $nameEn = is_string($object['name_en'] ?? null) ? $object['name_en'] : '';
+        if (! in_array($nameEn, self::LEVEL_GATED, true)) {
+            return null;
+        }
+        $quest    = $this->questModel->where('title_en', 'StrategicCapture' . $nameEn)->first();
+        $minLevel = is_array($quest) && is_numeric($quest['min_level'] ?? null) ? (int) $quest['min_level'] : 0;
+        if ($minLevel <= 0) {
+            return null;
+        }
+
+        $charId = is_numeric($character['id'] ?? null) ? (int) $character['id'] : 0;
+        $level  = is_numeric($character['level'] ?? null) ? (int) $character['level'] : 0;
+        $result = Database::connect()->table('characters')->select('level')->where('id', $charId)->get();
+        $row    = $result instanceof BaseResult ? $result->getRowArray() : null;
+        if (is_array($row) && is_numeric($row['level'] ?? null)) {
+            $level = (int) $row['level'];
+        }
+
+        return $level < $minLevel ? ['min_level' => $minLevel, 'level' => $level] : null;
+    }
+
+    /**
+     * Отказ с причиной и путём (`.claude/rules/player-text.md`, молчаливый отказ); caption самодостаточен
+     * без фото (media-off).
+     *
+     * @param array<string, mixed> $object
+     * @param array<string, mixed> $character
+     */
+    private function sendLevelLockMessage(array $object, array $character, int $minLevel, int $level): void
+    {
+        $tgUserId = is_numeric($character['telegram_user_id'] ?? null) ? (int) $character['telegram_user_id'] : 0;
+        $tg       = $tgUserId > 0 ? $this->telegramUserModel->find($tgUserId) : null;
+        $chatId   = is_array($tg) && is_numeric($tg['telegram_id'] ?? null) ? (int) $tg['telegram_id'] : 0;
+        if ($chatId === 0) {
+            $charId = is_numeric($character['id'] ?? null) ? (int) $character['id'] : 0;
+            log_message('error', "StrategicLootHandler: no telegram_id for character_id={$charId} (level lock).");
+            return;
+        }
+
+        $name   = is_string($object['name'] ?? null) && $object['name'] !== '' ? $object['name'] : 'Стратегический объект';
+        $nameEn = is_string($object['name_en'] ?? null) ? $object['name_en'] : 'strategic';
+
+        $msg  = "🔒 *{$name}* откроется тебе с {$minLevel} уровня (сейчас {$level}).\n\n";
+        $msg .= 'Поднимай уровень — объект останется на месте для тех, кто дорос.';
+
+        $keyboard = [
+            'inline_keyboard' => [
+                [['text' => '🧑‍🌾 Действия 🛠️', 'callback_data' => 'characterActions']],
+            ],
+        ];
+
+        $this->safeSendPhoto(
+            $chatId,
+            base_url('uploads/telegram/objects/' . strtolower($nameEn) . '.jpg'),
+            $msg,
+            ['parse_mode' => 'Markdown', 'reply_markup' => json_encode($keyboard)]
+        );
     }
 
     private function sendInsufficientToolsMessage(array $object, array $character, array $requiredTools): void
