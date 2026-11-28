@@ -1,5 +1,5 @@
 # Relics option A: honest texts + yield lever (plan)
-**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/relic-option-a-1128` · **Approved:** no
+**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/relic-option-a-1128` · **Approved:** «Approve (Recommended)», 2026-11-28
 
 ## Goal
 Relics 69/70/71 are gathered in caves behind levels 55/75/100. Yet the collection, a title and two site posts call
