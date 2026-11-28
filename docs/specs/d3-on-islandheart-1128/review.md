@@ -20,3 +20,25 @@ TESTS: <13 paths from dispatch> -> pass, 444 tests, 5701 assertions, 1 PHPUnit d
 - [minor] [ask 2] A character who already finished the root quest can loot every new Heart again (loot and stats, no gold) and send it away for another 48 h, app/TaskHandlers/Objects/StrategicLootHandler.php:79-122. With one Heart in the world, one repeat finder can keep others from starting the chain. Smallest fix: refuse the search with a reason when the character's root step is already completed. Test: a second search by a character with a completed `StrategicCaptureIslandHeart` step leaves the row `active`.
 
 Owner: one more round - "Fix both, round 2 (Recommended)", 2026-11-29
+
+## Round 2 - 2026-11-29 - head 34085aee183b1c4eadf6d759e6a24ec46eab0ac0
+
+VERDICT: PASS
+TESTS: <13 paths from dispatch> -> pass, 448 tests, 5740 assertions, 0 failures (1 PHPUnit deprecation). Also: phpstan on the three changed app files -> no errors; tests/unit/Defects -> pass, 26 tests.
+
+## Asks
+1. delivered: rewards 2,500 / 4,000 / 6,000 / 10,000 (migration :33-38)
+2. delivered: generator spawn, lock button below the gate, refusal with reason (StrategicObjectService.php:100, StrategicLootHandler.php:88)
+2a. delivered: cleared Heart holds its slot until `respawn_time` (WorldObjectGeneratorHandler.php:91-108)
+2b. delivered: gold paid only when this call's step write lands, same transaction (StrategicLootHandler.php:380-426)
+3. delivered: whole chain and finale pay once each (IslandHeartChainTest.php:489); both-client suites pass
+4. delivered: no «+500»; 22,500 and 48 h stated (migration :53)
+5. delivered: guide, tip, canon live incl. "already opened" (GuideCatalog.php:842-848, GAME_DESCRIPTION.md:460-466)
+6. delivered: nothing flips `max_spawns`; flip and announcement are owner steps after merge
+
+## Findings
+- [minor] [correctness] A repeat finder still gets the radio signal to a Heart they can no longer search, app/Services/World/ObjectSignalService.php:113-127. Since the F2 fix the Heart stays `active` for players who already found it, and `nearestActiveStrategic()` does not know about `alreadyFoundBy`, so the signal repeats every cooldown and leads to a refusal; it can also hide a farther object the player could search. Smallest fix: skip instances for which `StrategicObjectService::alreadyFoundBy()` is true for the mover. Test: `signalNearbyObjects()` returns 0 for a character with a completed `StrategicCaptureIslandHeart` step standing within range of an active Heart.
+
+## Past findings (round 2 and later)
+F1: fixed - row claimed with `transitionIfCurrent` (`active` → `cleared`) before stats and loot; loser gets "уже обыскали" (StrategicLootHandler.php:113-116, 152-177); IslandHeartChainTest.php:418
+F2: fixed - completed root step → refused before loot, row stays `active`, button "✅ Сердце острова (ты уже открыл)" (StrategicLootHandler.php:79-85, StrategicObjectService.php:132-152, 161-166); IslandHeartChainTest.php:441, 459
