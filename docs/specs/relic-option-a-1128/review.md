@@ -17,3 +17,5 @@ TESTS: vendor/bin/phpunit --no-coverage --no-progress <8 files from dispatch> ->
 ## Findings
 - [minor] [ask 6] Guide and tips verdicts are not stated anywhere this review may read. Smallest fix: two lines in the ADR-198 amendment. Test: none (document check).
 - [minor] [ask 4] The cave page intro still says «добывают руду, кристаллы, драгоценные камни и редчайшие реликвии», app/Data/site_canon/syre-biom-peshhery-i-podzemelja-vot-spisok-syrja-kotoroe-mozhet-byt-najdeno-i-ispolzovano.html:1. Smallest fix: one more pair in the cave-post replace map and the canon file («редчайшие реликвии» → «трофеи ветеранов»). Test: `assertStringNotContainsString('редчайшие реликвии', $post)` in `RelicHonestTextsMigrationTest`.
+
+Owner: one more round - "Fix both, round 2 (Recommended)", 2026-11-28
