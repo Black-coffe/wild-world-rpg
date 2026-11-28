@@ -111,7 +111,7 @@ both clients, then prod.
     - a web-only character gets the fork notification.
     These fail today: one tap chooses, no descriptions, and the chat resolver returns 0 for web-only characters.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/QuestListServiceTest.php tests/unit/Services/Tasks/TasksSurfaceServiceTest.php` + phpstan
-- [ ] S3 Demo fork quests removed - asks: 3
+- [x] S3 Demo fork quests removed - asks: 3
   - files: new migration `<date>_DeleteW11DemoBranchQuests.php` (idempotent, `down()` re-seeds the three rows as in
     `2026-06-04-120000_W11SeedDemoBranchQuests.php`), test
   - test first: after `up()` no `quests` row has `title_en` in the demo set and their `quest_steps` are gone; a second
@@ -128,7 +128,7 @@ both clients, then prod.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Onboarding tests/database/TipServiceTest.php` + `php -l` + `php scripts/defects-bot-lexicon-check.php`
 
 ## Test command
-`vendor/bin/phpunit --no-coverage --no-progress tests/database/QuestChainServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/QuestListServiceTest.php tests/unit/Services/Tasks/TasksSurfaceServiceTest.php tests/unit/Services/Onboarding tests/database/TipServiceTest.php`
+`vendor/bin/phpunit --no-coverage --no-progress tests/database/QuestChainServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/QuestListServiceTest.php tests/unit/Services/Tasks/TasksSurfaceServiceTest.php tests/unit/Services/Onboarding tests/database/TipServiceTest.php tests/database/DeleteW11DemoBranchQuestsMigrationTest.php`
 
 Cross-check (Sonnet, 2026-11-28): asked for FK check on demo delete, «right players» test, web-only notification,
 explicit preprod value + cache, and splitting S1; all applied.
