@@ -596,7 +596,8 @@ class GatherTaskHandler extends BaseTaskHandler
             $htFactor = $this->getHealthTirednessFactor($character);
             $amt *= $htFactor;
 
-            $finalAmt = (int) round($amt);
+            // relic-option-a-1128: реликвии × gather.relic_yield_multiplier (1.0 → прежний round()).
+            $finalAmt = $this->formulaService->roundGatherAmount((int) $resId, (float) $amt);
             if ($finalAmt < 1) {
                 continue;
             }

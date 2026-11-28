@@ -18,6 +18,7 @@ use App\Models\CraftedItemsModel;
 use App\Services\Db\ConditionalWriteService;
 use App\Services\Db\WriteOutcome;
 use App\Services\Display\MarkdownSafe;
+use App\Services\Player\Gather\GatherFormulaService;
 use App\Services\Player\RobotService;
 use App\Services\Telegram\TelegramChatResolver;
 use Config\GameBalance;
@@ -60,6 +61,8 @@ class CompleteRobotGatheringHandler extends BaseTaskHandler
     private int $workshopBuildingId;
     private GameBalance $cfg;
     private RobotService $robotService;
+    /** relic-option-a-1128: рычаг добычи реликвий — тот же, что у добычи персонажа. */
+    private GatherFormulaService $formula;
 
     /**
      * F2.10 wire-in (v0.51.4): RANDOM_PERCENT (±20% yield variance) читається
@@ -68,11 +71,12 @@ class CompleteRobotGatheringHandler extends BaseTaskHandler
      *
      * v0.51.21 (F2.9 batch-3): Telegram init removed (lazy через BaseTaskHandler).
      */
-    public function __construct(?GameBalance $cfg = null, ?RobotService $robotService = null)
+    public function __construct(?GameBalance $cfg = null, ?RobotService $robotService = null, ?GatherFormulaService $formula = null)
     {
         $this->cfg = $cfg ?? config('GameBalance');
         // V18 (ADR-049): tier-множители + random_percent — через RobotService (GameSettings).
         $this->robotService = $robotService ?? new RobotService();
+        $this->formula      = $formula ?? new GatherFormulaService();
 
         $this->characterModel         = new CharacterModel();
         $this->characterBuildingModel = new CharacterBuildingModel();
@@ -245,7 +249,8 @@ class CompleteRobotGatheringHandler extends BaseTaskHandler
             foreach ($resMap as $rId => $val) {
                 // V18 (ADR-049): yieldMult = T2 Промышленник (×1.5), иначе ×1.0.
                 $val *= $ratio * $yieldMult;
-                $resMap[$rId] = (int) round($val);
+                // relic-option-a-1128: реликвии × gather.relic_yield_multiplier (1.0 → прежний round()).
+                $resMap[$rId] = $this->formula->roundGatherAmount((int) $rId, (float) $val);
             }
             $biomeGroupedResources[$bId] = $resMap;
         }

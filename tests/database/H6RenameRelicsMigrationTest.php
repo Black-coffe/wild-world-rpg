@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Database;
 
 use App\Database\Migrations\H6RenameRelicsAndBracketWeapons;
+use App\Database\Migrations\RelicHonestTexts;
 use App\Services\Player\CollectionService;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\DatabaseTestTrait;
@@ -189,7 +190,7 @@ final class H6RenameRelicsMigrationTest extends CIUnitTestCase
         }
         $this->assertStringNotContainsString('героям', $post);
         $this->assertSame(
-            $this->normalize((string) file_get_contents(APPPATH . 'Data/site_canon/' . self::SLUG . '.html')),
+            $this->normalize($this->canonAsOfH6()),
             $this->normalize($post),
             'пост в БД совпадает с канон-файлом сайта',
         );
@@ -292,6 +293,23 @@ final class H6RenameRelicsMigrationTest extends CIUnitTestCase
             . "<h3>Корона подземного короля (редкость 1, со 100 уровня)</h3>\n"
             . "<p>Венец подземелий — самая престижная и труднодоступная находка на острове.</p>\n\n"
             . "<p>Пещеры — кладовая редкостей. А легендарные артефакты глубин (Сердце Дракона, Древняя Книга, Корона подземного короля) — цель самых упорных выживших.</p>\n";
+    }
+
+    /**
+     * Канон-файл поста в том виде, который даёт H6: поздняя миграция RelicHonestTexts (relic-option-a-1128 S2)
+     * правит тот же файл и тот же пост, поэтому её замены в файле возвращаются к старым фразам.
+     */
+    private function canonAsOfH6(): string
+    {
+        require_once APPPATH . 'Database/Migrations/2027-01-05-100000_RelicHonestTexts.php';
+        $canon = (string) file_get_contents(APPPATH . 'Data/site_canon/' . self::SLUG . '.html');
+        foreach (RelicHonestTexts::EDITS as $edit) {
+            if ($edit['table'] === 'site_posts' && $edit['key'] === self::SLUG) {
+                $canon = str_replace(array_values($edit['replace']), array_keys($edit['replace']), $canon);
+            }
+        }
+
+        return $canon;
     }
 
     /**

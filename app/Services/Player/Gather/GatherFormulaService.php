@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Player\Gather;
 
+use App\Services\GameSettings\GameSettingsService;
 use DateTime;
 
 /**
@@ -15,7 +16,8 @@ use DateTime;
  *   - getHealthTirednessFactor (character → 0.1..2.0 multiplier)
  *   - calculateSpentMinutes    (DateTime diff)
  *
- * Все методы pure (без БД, без I/O), легко тестируются.
+ * Все методы pure (без БД, без I/O), легко тестируются — кроме рычага реликвий (relic-option-a-1128), который
+ * читает `GameSettings`.
  *
  * Источник истины — `lore/admin/Tips-categories.md` формула:
  *   foundResources = resources × time_factor × difficulty_factor × random_multiplier
@@ -25,6 +27,63 @@ use DateTime;
  */
 final class GatherFormulaService
 {
+    /** relic-option-a-1128 (ADR-198, вариант A): множитель добычи реликвий {@see \Config\Relics::RESOURCE_IDS}. */
+    public const RELIC_YIELD_KEY = 'gather.relic_yield_multiplier';
+
+    /**
+     * Чтение `GameSettings` (кэш 60 с) — только у рычага реликвий; остальные методы чистые. `null` — создаётся при
+     * первом чтении ключа (до реликвии в добыче дело может и не дойти).
+     */
+    public function __construct(private ?GameSettingsService $settings = null)
+    {
+    }
+
+    /**
+     * relic-option-a-1128 S1 — множитель добычи ресурса: для реликвий 69/70/71 — `gather.relic_yield_multiplier`
+     * (нет ключа или не число → 1.0, отрицательное → 0.0), для любого другого ресурса — 1.0 без чтения настроек.
+     */
+    public function relicYieldMultiplier(int $resourceId): float
+    {
+        if (! in_array($resourceId, \Config\Relics::RESOURCE_IDS, true)) {
+            return 1.0;
+        }
+        $this->settings ??= new GameSettingsService();
+        $raw = $this->settings->get(self::RELIC_YIELD_KEY, 1.0);
+
+        return is_numeric($raw) ? max(0.0, (float) $raw) : 1.0;
+    }
+
+    /**
+     * relic-option-a-1128 S1 — последний дробный шаг добычи (персонаж и робот) → целое количество.
+     *
+     * Множитель реликвий ≥ 1.0 (и любой не-реликвии) — `round(amount × mult)`: при 1.0 это ровно прежний
+     * `round(amount)`, без обращения к генератору случайных чисел. Ниже 1.0 — вероятностное округление
+     * (пол + шанс дробной части, `mt_rand`): иначе короткая добыча с 0.4 реликвии всегда давала бы 0, и выход был бы
+     * меньше пропорционального. Ожидание результата — ровно `amount × mult`.
+     */
+    public function roundGatherAmount(int $resourceId, float $amount): int
+    {
+        $mult = $this->relicYieldMultiplier($resourceId);
+        if ($mult >= 1.0) {
+            return (int) round($amount * $mult);
+        }
+
+        return $this->stochasticRound($amount * $mult);
+    }
+
+    /** Пол + 1 с вероятностью дробной части; ≤ 0 → 0. */
+    private function stochasticRound(float $value): int
+    {
+        if ($value <= 0.0) {
+            return 0;
+        }
+        $floor = floor($value);
+        $frac  = $value - $floor;
+        $up    = $frac > 0.0 && (mt_rand() / (mt_getrandmax() + 1)) < $frac;
+
+        return (int) $floor + ($up ? 1 : 0);
+    }
+
     /**
      * По уровню персонажа определяет какие rarity он может добывать.
      * Чем выше level — тем более редкие ресурсы доступны.
