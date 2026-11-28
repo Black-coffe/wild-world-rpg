@@ -134,7 +134,7 @@ both clients, then prod.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Onboarding tests/database/TipServiceTest.php` + `php -l` + `php scripts/defects-bot-lexicon-check.php`
 
 ## Test command
-`vendor/bin/phpunit --no-coverage --no-progress tests/database/QuestChainServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/QuestListServiceTest.php tests/unit/Services/Tasks/TasksSurfaceServiceTest.php tests/unit/Services/Onboarding tests/database/TipServiceTest.php tests/database/DeleteW11DemoBranchQuestsMigrationTest.php`
+`vendor/bin/phpunit --no-coverage --no-progress tests/database/QuestChainServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/QuestListServiceTest.php tests/unit/Services/Tasks/TasksSurfaceServiceTest.php tests/unit/Services/Onboarding tests/database/TipServiceTest.php tests/database/DeleteW11DemoBranchQuestsMigrationTest.php tests/unit/Views/PlayViewsTest.php`
 
 Cross-check (Sonnet, 2026-11-28): asked for FK check on demo delete, «right players» test, web-only notification,
 explicit preprod value + cache, and splitting S1; all applied.
