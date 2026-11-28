@@ -116,12 +116,19 @@ both forks and the Heart. Switch-on: `max_spawns`=1, preprod first with Tier-3 i
     migration matches them on a fresh DB); vault `tech-writing/handlers/StrategicLootHandler.md` got the 22,500 and
     the «no faction +500» line. `GAME_DESCRIPTION.md` and `lore/quests` hold no old amounts. ADR-067:187-202 still
     says 5k/8k/12k/20k — left to S4's ADR-067 amendment.
-- [ ] S4 Guide, tip, canon, announcement - asks: 4, 5, 6
+- [x] S4 Guide, tip, canon, announcement - asks: 4, 5, 6
   - files: `app/Services/Onboarding/GuideCatalog.php`, `app/Services/Player/TipService.php`, new tip migration,
     `GAME_DESCRIPTION.md`, vault lore + ADR-067 amendment, `docs/specs/d3-on-islandheart-1128/announcement.md`, guide/tip tests
   - test first: the Heart guide text and tip are visible only when `max_spawns` > 0, contain no gold digits, and are
     markdown-safe. This fails today because they do not exist.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Onboarding tests/database/TipServiceTest.php` + `php scripts/defects-bot-lexicon-check.php`
+  - built: guide section `heart` (group `end`, after `endgame`) and tip `IslandHeart` (`2027-01-09-100000_SeedIslandHeartTip.php`),
+    both behind `world.strategic.islandheart.max_spawns`. The flag readers in `GuideCatalog` and `TipService` were
+    `(int) $raw === 1`; they now accept `>= 1`, so `max_spawns`=2 does not hide them (bool flags unchanged).
+    Path checked in code: the legend with the biome compass exists only in Telegram (`MapLegendAction`; `/play`
+    has no legend), so guide, tip and announcement name it «в Telegram». Test `tests/unit/Services/Onboarding/IslandHeartGuideTipTest.php`
+    + two cases in `TipServiceTest`. Outside the list: vault `tech-writing/services/GuideCatalog.md` and
+    `TipService.md` (tech-writing rule: both services changed).
 
 ## Test command
 `vendor/bin/phpunit --no-coverage --no-progress tests/database/IslandHeartChainTest.php tests/database/IslandHeartRespawnTest.php tests/database/IslandHeartRewardsAndTextsMigrationTest.php tests/database/StrategicObjectSpawnTest.php tests/database/MoveServiceTest.php tests/database/MarchServiceTest.php tests/database/QuestChainServiceTest.php tests/database/StrategicLootHandlerEntityContractTest.php tests/unit/Endgame tests/unit/Services/Onboarding tests/database/TipServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php`

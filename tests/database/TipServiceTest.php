@@ -304,6 +304,56 @@ final class TipServiceTest extends CIUnitTestCase
         $this->assertStringContainsString('Ship dormant', (string) $row['rationale_text'], 'down() возвращает исходные тексты W11.');
     }
 
+    private function setHeartSpawns(int $maxSpawns): void
+    {
+        Database::connect('tests')->table('game_settings')->insert([
+            'setting_key' => 'world.strategic.islandheart.max_spawns', 'category' => 'world', 'value_type' => 'int', 'value_int' => $maxSpawns,
+        ]);
+    }
+
+    private function runHeartTipMigration(): \App\Database\Migrations\SeedIslandHeartTip
+    {
+        require_once APPPATH . 'Database/Migrations/2027-01-09-100000_SeedIslandHeartTip.php';
+
+        return new \App\Database\Migrations\SeedIslandHeartTip(Database::forge('tests'));
+    }
+
+    /** d3-on-islandheart-1128 S4: совет о Сердце (из настоящей миграции) молчит, пока Сердце не спавнится. */
+    public function testIslandHeartTipNotPickedWhileMaxSpawnsZero(): void
+    {
+        $this->seedTributeTipOnly(); // скрыт: строки tribute.enabled нет — пул пуст, если и Сердце скрыто
+        $this->runHeartTipMigration()->up();
+        $this->setHeartSpawns(0);
+        $charId = $this->seedCharacter();
+
+        $this->assertSame(1, Database::connect('tests')->table('game_tips')->where('title_en', 'IslandHeart')->countAllResults(), 'Миграция сеет совет.');
+        $this->assertNull((new TipService())->pickForCharacter($charId), 'IslandHeart выдан при max_spawns=0');
+    }
+
+    /** Флаг — число Сердец: и 1, и 2 значат «включено» (не только `=== 1`, как у bool-флагов). */
+    public function testIslandHeartTipPickedWhenMaxSpawnsPositive(): void
+    {
+        foreach ([1, 2] as $spawns) {
+            $db = Database::connect('tests');
+            $db->table('game_settings')->truncate();
+            $db->table('game_tips')->truncate();
+            $this->cleanCache();
+            $this->runHeartTipMigration()->up();
+            $this->runHeartTipMigration()->up(); // идемпотентно по title_en
+            $this->setHeartSpawns($spawns);
+            $charId = $this->seedCharacter();
+
+            $this->assertSame(1, $db->table('game_tips')->where('title_en', 'IslandHeart')->countAllResults());
+            $tip = (new TipService())->pickForCharacter($charId);
+            $this->assertIsArray($tip, "Совет скрыт при max_spawns={$spawns}");
+            $this->assertSame('IslandHeart', $tip['title_en']);
+            $this->assertSame('эндгейм', $tip['tip_type']);
+        }
+
+        $this->runHeartTipMigration()->down();
+        $this->assertSame(0, Database::connect('tests')->table('game_tips')->where('title_en', 'IslandHeart')->countAllResults(), 'down() убирает совет.');
+    }
+
     /** Фильтр по флагу не теряет советы без title_en (NULL NOT IN … = NULL в SQL). */
     public function testTipWithoutTitleEnStillPickedWhileFlagOff(): void
     {

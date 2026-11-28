@@ -40,6 +40,9 @@ final class TipService
         'TributeDominance' => 'tribute.enabled',
         // d3-on-branching-1128 S4: совет о развилках квестов (SeedQuestForksTip) — пока развилки выключены, молчит.
         'QuestForks'       => 'quests.branching_enabled',
+        // d3-on-islandheart-1128 S4: совет о Сердце острова (SeedIslandHeartTip) — пока Сердце не спавнится, молчит.
+        // Флаг — число (max_spawns): включён при 1 и больше, см. hiddenTitles().
+        'IslandHeart'      => 'world.strategic.islandheart.max_spawns',
     ];
 
     private GameTipsModel $tips;
@@ -109,7 +112,8 @@ final class TipService
         $hidden = [];
         foreach (self::FLAGGED_TIPS as $titleEn => $flag) {
             $raw = $this->settings->get($flag, false);
-            $on  = is_bool($raw) ? $raw : (is_numeric($raw) && (int) $raw === 1);
+            // bool-флаг — 0/1; счётчик (max_spawns) — включён при 1 и больше.
+            $on  = is_bool($raw) ? $raw : (is_numeric($raw) && (int) $raw >= 1);
             if (! $on) {
                 $hidden[] = $titleEn;
             }
