@@ -18,3 +18,5 @@ TESTS: vendor/bin/phpunit --no-coverage --no-progress <9 paths from dispatch> ->
 ## Findings
 - [minor] [correctness] On `/play`, a refused branch choice lands on the wrong list, app/Controllers/Play.php:380. After `fork_changed` or `level_locked` the screen goes to «🚀 Активные», while the alert says to reopen the fork from «Доступных квестов». Smallest fix: go to `section=active` only on success and to `section=available` on refusal. Test: POST `op=quest_branch` with `fp=deadbeef` and assert the returned html contains «🔀 Развилка после».
 - [minor] [correctness] The fork fingerprint covers only the group, the sibling ids and the chosen id, app/Services/Quest/QuestChainService.php:472. An admin edit of a branch's label, description or `min_level` between preview and confirm is not detected as "fork changed". Smallest fix: add the chosen branch's label, description and `min_level` to the hash input. Test: change the branch description after taking the fingerprint and assert `chooseBranch` returns `fork_changed`.
+
+Owner: one more round - "Fix both, round 2 (Recommended)", 2026-11-28
