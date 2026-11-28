@@ -20,3 +20,24 @@ TESTS: vendor/bin/phpunit --no-coverage --no-progress <9 paths from dispatch> ->
 - [minor] [correctness] The fork fingerprint covers only the group, the sibling ids and the chosen id, app/Services/Quest/QuestChainService.php:472. An admin edit of a branch's label, description or `min_level` between preview and confirm is not detected as "fork changed". Smallest fix: add the chosen branch's label, description and `min_level` to the hash input. Test: change the branch description after taking the fingerprint and assert `chooseBranch` returns `fork_changed`.
 
 Owner: one more round - "Fix both, round 2 (Recommended)", 2026-11-28
+
+## Round 2 - 2026-11-28 - head d1f1beaa274a8cb48636729141046a072bae6f73
+
+VERDICT: PASS
+TESTS: <9 paths from dispatch> -> pass, 443 tests, 5411 assertions, 1 PHPUnit deprecation
+
+## Asks
+1. delivered: bot preview then «✅ Выбрать навсегда» with fingerprint (QuestBranchChooseAction.php:113-183); `/play` preview with description and permanence warning (native_tasks.php:227-252); shared core QuestChainService.php:382
+2. delivered: fork offered only to characters who completed its fork point, disappears after one choice (QuestChainService.php:314-361); second choice refused under lock (:440)
+3. delivered: demo quests and child rows deleted by title (2027-01-06-100000_DeleteW11DemoBranchQuests.php:45-61)
+4. delivered: `/guide` section `forks` behind the flag, no numbers (GuideCatalog.php:559-586); tip `QuestForks` gated in TipService.php:42
+5. delivered: GAME_DESCRIPTION.md and vault lore describe forks as live
+6. partly: the flip is a release step that has not happened yet; nothing in the branch turns the flag on
+7. delivered (by presence only): announcement.md exists; content not read (specs folder)
+
+## Findings
+(none)
+
+## Past findings (round 2 and later)
+F1: fixed - refused choice returns `section=available`, success `section=active` (Play.php:386-390, WebNativeScreenService.php:1362-1387); PlayViewControllerTest.php:1413
+F2: fixed - fingerprint hashes label, description and `min_level`, re-read under the lock (QuestChainService.php:425-442, :492-501); QuestChainServiceTest.php:417-451
