@@ -119,7 +119,7 @@ them a once-in-a-lifetime or event-only find. This plan does three things:
   - check: `git -C C:/Projects/mmorpg-vault diff --stat` and `git diff --stat -- GAME_DESCRIPTION.md`
 
 ## Test command
-`vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Player/Gather/GatherFormulaServiceTest.php tests/database/RobotGatheringRelativeAwardTest.php tests/database/GatherFloorInterruptTest.php tests/database/BiomeGatherProfileServiceTest.php tests/database/GatherCreditUpsertTest.php tests/database/H6RenameRelicsMigrationTest.php`
+`vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Player/Gather/GatherFormulaServiceTest.php tests/database/RobotGatheringRelativeAwardTest.php tests/database/GatherFloorInterruptTest.php tests/database/BiomeGatherProfileServiceTest.php tests/database/GatherCreditUpsertTest.php tests/database/H6RenameRelicsMigrationTest.php tests/database/GatherRelicYieldTest.php`
 
 ## Descoped
 (none)
