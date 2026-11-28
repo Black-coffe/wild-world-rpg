@@ -687,9 +687,9 @@ final class PlayViewsTest extends CIUnitTestCase
                     ['id' => 1, 'title_en' => 'CollectWood', 'title_ru' => 'Запас дров', 'description' => '', 'reward' => 300, 'reward_type_ru' => 'золото', 'locked' => false, 'lock_reason' => '', 'prereq_title_ru' => ''],
                     ['id' => 3, 'title_en' => 'ChainStage', 'title_ru' => 'Второй этап', 'description' => '', 'reward' => 100, 'reward_type_ru' => 'золото', 'locked' => true, 'lock_reason' => 'после квеста «Запас дров»', 'prereq_title_ru' => 'Запас дров'],
                 ],
-                'branches' => [['branch_point_ru' => 'Разминка', 'options' => [
-                    ['quest_id' => 5, 'title_en' => 'A', 'title_ru' => 'Путь торговца', 'label' => 'Торговец'],
-                    ['quest_id' => 6, 'title_en' => 'B', 'title_ru' => 'Путь разведчика', 'label' => 'Разведчик'],
+                'branches' => [['branch_point_ru' => 'Разминка', 'options' => $options = [
+                    ['quest_id' => 5, 'title_en' => 'A', 'title_ru' => 'Путь торговца', 'label' => 'Торговец', 'description' => 'Торгуй с караванами.', 'min_level' => 0, 'locked' => false, 'fingerprint' => 'a1b2c3d4'],
+                    ['quest_id' => 6, 'title_en' => 'B', 'title_ru' => 'Путь разведчика', 'label' => 'Разведчик', 'description' => 'Разведай пустошь.', 'min_level' => 5, 'locked' => true, 'fingerprint' => 'e5f6a7b8'],
                 ]]],
             ],
             'dock' => [],
@@ -698,13 +698,28 @@ final class PlayViewsTest extends CIUnitTestCase
         $this->assertStringNotContainsString('<img', $html);
         $this->assertStringNotContainsString('style=', $html);
         $this->assertStringContainsString('🔒 Второй этап (нужно: после квеста «Запас дров»)', html_entity_decode($html, ENT_QUOTES | ENT_HTML5));
-        $branches = array_values(array_filter(self::forms($html), static fn (array $f): bool => ($f['op'] ?? '') === 'quest_branch'));
-        $this->assertCount(2, $branches);
-        foreach ($branches as $form) {
-            $this->assertArrayHasKey(csrf_token(), $form);
-            $this->assertMatchesRegularExpression('~^[0-9a-f]{32}$~', $form['intent_id'] ?? '');
-        }
-        $this->assertNotSame($branches[0]['intent_id'], $branches[1]['intent_id']);
+        // d3-on-branching-1128 S2: со списка ветка не выбирается — кнопки ведут в превью.
+        $this->assertSame([], array_values(array_filter(self::forms($html), static fn (array $f): bool => ($f['op'] ?? '') === 'quest_branch')));
+        $previews = array_values(array_filter(self::forms($html), static fn (array $f): bool => ($f['section'] ?? '') === 'branch'));
+        $this->assertSame(['5', '6'], array_column($previews, 'id'));
+
+        // Превью: подтверждение — мутация с CSRF, своим intent и отпечатком развилки.
+        $preview = view('site/_play/native_tasks', [
+            'tasks' => [
+                'section' => 'branch', 'hub_enabled' => true, 'daily_enabled' => true, 'hub' => null, 'card' => null, 'events' => null,
+                'active' => [], 'completed' => [], 'available' => [], 'branches' => [],
+                'branch' => ['branch_point_ru' => 'Разминка', 'option' => $options[0], 'closes' => ['Разведчик']],
+            ],
+            'dock' => [],
+        ]);
+        $this->assertStringNotContainsString('<img', $preview);
+        $this->assertStringNotContainsString('style=', $preview);
+        $confirm = array_values(array_filter(self::forms($preview), static fn (array $f): bool => ($f['op'] ?? '') === 'quest_branch'));
+        $this->assertCount(1, $confirm);
+        $this->assertArrayHasKey(csrf_token(), $confirm[0]);
+        $this->assertMatchesRegularExpression('~^[0-9a-f]{32}$~', $confirm[0]['intent_id'] ?? '');
+        $this->assertSame('a1b2c3d4', $confirm[0]['fp'] ?? null);
+        $this->assertSame('5', $confirm[0]['id'] ?? null);
     }
 
     /** w2-n6-trade-storage-03: склад вне базы — замок с путём, кнопки «забрать/положить» остаются; всё текстом, мутации с CSRF и своим intent. */

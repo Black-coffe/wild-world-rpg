@@ -8,9 +8,15 @@ use App\Controllers\Telegram\Commands\Actions\EventAction;
 use App\Controllers\Telegram\Commands\Actions\Quest\ActiveQuests;
 use App\Controllers\Telegram\Commands\Actions\Quest\AvailableQuests;
 use App\Controllers\Telegram\Commands\Actions\Quest\CompletedQuests;
+use App\Controllers\Telegram\Commands\Actions\Quest\QuestBranchChooseAction;
 use App\Controllers\Telegram\Commands\Actions\TasksHubAction;
+use App\Services\Quest\QuestChainService;
 use App\Services\Tasks\TasksSurfaceService;
 use App\Services\Web\VirtualChat;
+use App\Services\Web\WebDelivery;
+use App\Services\Web\WebNativeScreenService;
+use App\Services\Web\WebScreenStore;
+use App\TaskHandlers\Quests\QuestObjectiveHandler;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Database\Forge;
 use CodeIgniter\Database\Migration;
@@ -148,10 +154,14 @@ final class DeedsBotParityTest extends CIUnitTestCase
         $this->assertSame("*🏅 Завершенные квесты:*\n\n🔹 *Первые шаги* || Награда: *100* (_золото_)\n", $completed['text']);
         $this->assertSame($this->keyboard([$back]), $completed['reply_markup']);
 
+        // d3-on-branching-1128 S2: под каждой веткой — её описание; ветка выше уровня — замок с уровнем.
         $available = $this->edited(AvailableQuests::class, 'availableQuests');
         $this->assertSame(
             "*📜 Доступные квесты:*\n\n"
-            . "*🔀 Развилка цепочки!* Выбери путь — решение необратимо:\n\n_После «Первые шаги»:_\n• 🤝 Путь А\n• 🎒 Путь Б\n\n"
+            . "*🔀 Развилка цепочки!* Выбери путь — решение необратимо:\n\n_После «Первые шаги»:_\n"
+            . "• *🤝 Путь А*\n   А.\n"
+            . "• 🔒 🎒 Путь Б (нужно: 20 уровень)\n   Б.\n"
+            . "\nНажми на путь — сначала покажу, что он значит. Выбор — только после подтверждения.\n\n"
             . "🔹 *Запас дров* || Награда: *300* (_золото_)\n"
             . "\n*🔒 Откроются позже (цепочка):*\n🔒 *Тайник* — после квеста «Неведомое»\n"
             . "\nВыбери квест и отправляйся к приключениям!",
@@ -159,9 +169,139 @@ final class DeedsBotParityTest extends CIUnitTestCase
         );
         // Одиночный ряд квеста нормализатор MediaSender доклеивает к ряду веток — снимок «до» именно такой.
         $this->assertSame($this->keyboard([
-            ['🤝 Путь А', 'questBranch_7', '🎒 Путь Б', 'questBranch_8', 'Запас дров', 'questStartCollectWood'],
+            ['🤝 Путь А', 'questBranch_7', '🔒 🎒 Путь Б', 'questBranch_8', 'Запас дров', 'questStartCollectWood'],
             $back,
         ]), $available['reply_markup']);
+    }
+
+    // ── d3-on-branching-1128 S2: превью → подтверждение, паритет с /play, уведомление веб-игроку ──
+
+    /** Тап по ветке открывает превью и ничего не пишет; выбирает только «✅ Выбрать навсегда» с отпечатком. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testTheFirstTapOpensAPreviewAndOnlyTheConfirmChooses(): void
+    {
+        $fp = QuestChainService::branchFingerprint('g1', [7, 8], $this->questRow(7));
+
+        $preview = $this->edited(QuestBranchChooseAction::class, 'questBranch_7');
+        $this->assertSame(
+            "🔀 *Развилка после «Первые шаги»*\n\n*🤝 Путь А*\nА.\n\n"
+            . '⚠️ Выбор навсегда: после него путь «🎒 Путь Б» закроется — назад дороги нет.',
+            $preview['text']
+        );
+        $this->assertSame($this->keyboard([['✅ Выбрать навсегда', 'questBranchOk_7_' . $fp, '◀️ Назад', 'availableQuests']]), $preview['reply_markup']);
+        $this->assertSame(0, $this->branchRows(1), 'превью ничего не выбирает');
+
+        $this->assertSame(QuestChainService::branchRefusalText('fork_changed'), $this->alert(QuestBranchChooseAction::class, 'questBranchOk_7_deadbeef'));
+        $this->assertSame(0, $this->branchRows(1), 'чужой отпечаток — отказ без строки');
+
+        $chosen = $this->edited(QuestBranchChooseAction::class, 'questBranchOk_7_' . $fp);
+        $this->assertStringContainsString('🔀 *Путь выбран!*', (string) $chosen['text']);
+        $this->assertSame(1, $this->branchRows(1));
+
+        $this->assertSame(QuestChainService::branchRefusalText('already_chosen'), $this->alert(QuestBranchChooseAction::class, 'questBranchOk_7_' . $fp));
+        $this->assertSame(1, $this->branchRows(1), 'повтор подтверждения — «уже выбрано», строка одна');
+        $this->assertStringNotContainsString('Развилка', (string) $this->edited(AvailableQuests::class, 'availableQuests')['text']);
+    }
+
+    /** Ветка выше уровня: превью объясняет уровень и не несёт подтверждения; подтверждение в обход — отказ. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testALockedBranchPreviewNamesTheLevelAndHasNoConfirm(): void
+    {
+        $preview = $this->edited(QuestBranchChooseAction::class, 'questBranch_8');
+        $this->assertSame(
+            "🔀 *Развилка после «Первые шаги»*\n\n*🎒 Путь Б*\nБ.\n\n🔒 Этот путь откроется с 20 уровня.\n\n"
+            . '⚠️ Выбор навсегда: после него путь «🤝 Путь А» закроется — назад дороги нет.',
+            $preview['text']
+        );
+        $this->assertSame($this->keyboard([['◀️ Назад', 'availableQuests']]), $preview['reply_markup']);
+
+        $fp = QuestChainService::branchFingerprint('g1', [7, 8], $this->questRow(8));
+        $this->assertSame('🔒 Этот путь откроется с 20 уровня.', $this->alert(QuestBranchChooseAction::class, 'questBranchOk_8_' . $fp));
+        $this->assertSame(0, $this->branchRows(1));
+    }
+
+    /** Бот и `/play` показывают те же ветки теми же кнопками, превью — те же два действия и тот же отпечаток. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testBotAndPlayShowTheSameForkOptionsAndButtons(): void
+    {
+        $bot = json_decode((string) $this->edited(AvailableQuests::class, 'availableQuests')['reply_markup'], true);
+        $this->assertIsArray($bot);
+        $botForks = [];
+        foreach ($bot['inline_keyboard'] as $row) {
+            foreach ($row as $b) {
+                if (preg_match('/^questBranch_(\d+)$/', $b['callback_data'], $m) === 1) {
+                    $botForks[] = [$b['text'], (int) $m[1]];
+                }
+            }
+        }
+
+        $web = $this->webTasks(['section' => 'available']);
+        preg_match_all('~name="section" value="branch"><input type="hidden" name="id" value="(\d+)"><button class="play-kb-btn" type="submit">([^<]+)</button>~u', $web, $m, PREG_SET_ORDER);
+        $webForks = array_map(static fn (array $x): array => [$x[2], (int) $x[1]], $m);
+
+        $this->assertSame([['🤝 Путь А', 7], ['🔒 🎒 Путь Б', 8]], $botForks);
+        $this->assertSame($botForks, $webForks);
+        $this->assertStringContainsString('А.', $web);
+        $this->assertStringContainsString('🔒 🎒 Путь Б (нужно: 20 уровень)', $web);
+
+        $fp         = QuestChainService::branchFingerprint('g1', [7, 8], $this->questRow(7));
+        $botPreview = json_decode((string) $this->edited(QuestBranchChooseAction::class, 'questBranch_7')['reply_markup'], true);
+        $this->assertIsArray($botPreview);
+        $this->assertSame(['✅ Выбрать навсегда', '◀️ Назад'], array_column($botPreview['inline_keyboard'][0], 'text'));
+        $webPreview = $this->webTasks(['section' => 'branch', 'id' => 7]);
+        $this->assertMatchesRegularExpression('~name="op" value="quest_branch"><input type="hidden" name="id" value="7"><input type="hidden" name="fp" value="' . $fp . '"><input type="hidden" name="intent_id" value="[0-9a-f]{32}"><button class="play-kb-btn is-primary" type="submit">✅ Выбрать навсегда</button>~u', $webPreview);
+        $this->assertMatchesRegularExpression('~name="section" value="available"><button class="play-kb-btn" type="submit">◀️ Назад</button>~u', $webPreview);
+        $this->assertStringContainsString('⚠️ Выбор навсегда: после него путь «🎒 Путь Б» закроется — назад дороги нет.', $webPreview);
+    }
+
+    /** Веб-игрок (виртуальный чат) получает уведомление о развилке с описаниями и кнопками превью. */
+    public function testAWebOnlyCharacterGetsTheForkNotification(): void
+    {
+        $virtual = VirtualChat::idForAccount(6);
+        $this->conn->query("INSERT INTO telegram_users (id, telegram_id, first_name) VALUES (9, ?, 'Веб')", [$virtual]);
+        $this->conn->query(
+            'INSERT INTO characters (id, telegram_user_id, name, level, experience, health, tired, strength, agility, intellect, gold, cell_number, disable_media)'
+            . " VALUES (3, 9, 'Веб', 10, 0, 90, 10, 0.5, 0.01, 0.01, 0, 5, 0)"
+        );
+        $this->conn->query(
+            'INSERT INTO quests (id, title_ru, title_en, description, status, min_level, reward, reward_type, objective_type, objective_target, objective_qty, prerequisite_quest, branch_group, branch_label) VALUES'
+            . " (10, 'Перевал', 'Pass', 'Дойди.', 'active', 1, 0, 'gold', 'char_level', NULL, 1, NULL, NULL, NULL),"
+            . " (11, 'Тропа', 'PassTrail', 'Тихая тропа вдоль скал.', 'active', 1, 100, 'gold', 'char_level', NULL, 50, 'Pass', 'g2', '🥾 Тропа'),"
+            . " (12, 'Тоннель', 'PassTunnel', 'Тёмный тоннель под горой.', 'active', 1, 100, 'gold', 'char_level', NULL, 50, 'Pass', 'g2', '🔦 Тоннель')"
+        );
+        $this->conn->query("INSERT INTO quest_steps (quest_id, character_id, step_order, description, is_completed) VALUES (10, 3, 1, 'x', 0)");
+
+        WebDelivery::useServices(new class () extends WebScreenStore {
+            private int $next = 900;
+
+            public function nextMessageId(int $characterId): int
+            {
+                return ++$this->next;
+            }
+        });
+        WebDelivery::beginCapture($virtual, 3);
+        try {
+            (new QuestObjectiveHandler())->handle();
+        } finally {
+            $sent = WebDelivery::endCapture()['sent'];
+            WebDelivery::reset();
+        }
+
+        $this->assertCount(1, $sent);
+        $text = (string) $sent[0]['text'];
+        $this->assertStringContainsString('🔀 *Развилка!*', $text);
+        $this->assertStringContainsString("• *🥾 Тропа*\n   Тихая тропа вдоль скал.", $text);
+        $this->assertStringContainsString("• *🔦 Тоннель*\n   Тёмный тоннель под горой.", $text);
+        $data = [];
+        foreach ($sent[0]['inline_keyboard'] ?? [] as $row) {
+            foreach ($row as $b) {
+                $data[] = $b['callback_data'] ?? null;
+            }
+        }
+        $this->assertSame(['questBranch_11', 'questBranch_12'], $data, 'кнопки открывают превью, не выбирают');
     }
 
     /**
@@ -256,7 +396,7 @@ final class DeedsBotParityTest extends CIUnitTestCase
             . " (4, 'Тайник', 'Stash', 'Найди.', 'active', 1, 50, 'gold', NULL, NULL, NULL, 'Nowhere', NULL, NULL),"
             . " (6, 'Неведомое', 'Nowhere', 'Нет.', 'inactive', 1, 0, 'gold', NULL, NULL, NULL, NULL, NULL, NULL),"
             . " (7, 'Ветка А', 'BranchA', 'А.', 'active', 1, 1500, 'gold', 'char_level', NULL, 3, 'FirstSteps', 'g1', '🤝 Путь А'),"
-            . " (8, 'Ветка Б', 'BranchB', 'Б.', 'active', 1, 1500, 'gold', 'char_level', NULL, 3, 'FirstSteps', 'g1', '🎒 Путь Б')"
+            . " (8, 'Ветка Б', 'BranchB', 'Б.', 'active', 20, 1500, 'gold', 'char_level', NULL, 3, 'FirstSteps', 'g1', '🎒 Путь Б')"
         );
         $this->conn->query(
             "INSERT INTO quest_steps (quest_id, character_id, step_order, description, is_completed) VALUES (2, 1, 1, 'x', 0), (3, 1, 1, 'x', 1)"
@@ -339,6 +479,36 @@ final class DeedsBotParityTest extends CIUnitTestCase
         return $calls[0];
     }
 
+    /** Текст всплывающего отказа (`answerCallbackQuery` с `show_alert`) после нажатия. */
+    private function alert(string $actionClass, string $data): ?string
+    {
+        foreach ($this->press($actionClass, $data, self::TG) as $call) {
+            if ($call['method'] === 'answerCallbackQuery' && ($call['show_alert'] ?? null) !== null) {
+                return is_string($call['text'] ?? null) ? $call['text'] : null;
+            }
+        }
+
+        return null;
+    }
+
+    /** Строки `quest_steps` персонажа по веткам развилки g1 (квесты 7 и 8). */
+    private function branchRows(int $charId): int
+    {
+        return $this->conn->table('quest_steps')->where('character_id', $charId)->whereIn('quest_id', [7, 8])->countAllResults();
+    }
+
+    /**
+     * Экран «📋 Дела» на `/play` для персонажа 1 — модель ядра и веб-вьюха, как их собирает `/play/view`.
+     *
+     * @param array{section?:string, id?:int} $nav
+     */
+    private function webTasks(array $nav): string
+    {
+        $model = (new WebNativeScreenService())->tasksModel(1, $nav);
+
+        return html_entity_decode(view('site/_play/native_tasks', ['tasks' => $model, 'dock' => [], 'alert' => null]), ENT_QUOTES | ENT_HTML5);
+    }
+
     private function setFlag(string $key, bool $on): void
     {
         $this->conn->query('DELETE FROM game_settings WHERE setting_key = ?', [$key]);
@@ -357,5 +527,13 @@ final class DeedsBotParityTest extends CIUnitTestCase
             $this->conn->query("DROP TABLE IF EXISTS `{$t}`");
         }
         $this->conn->query('SET FOREIGN_KEY_CHECKS = 1');
+    }
+
+    /** Строка `quests` ветки — отпечаток развилки берёт из неё подпись, описание и уровень. */
+    private function questRow(int $id): array
+    {
+        $row = $this->conn->table('quests')->where('id', $id)->get()->getRowArray();
+
+        return is_array($row) ? $row : [];
     }
 }

@@ -562,7 +562,10 @@ class CallbackRoutes extends BaseConfig
         // W7b (ADR-065 Part 2) — тема каталога «Что нового». Callback `whatsNew_<topic_key>`
         // (первый сегмент `whatsNew` после explode('_'); exact `whatsNewCatalog` ловится раньше).
         'whatsNew' => \App\Controllers\Telegram\Commands\Actions\WhatsNew\WhatsNewTopicAction::class,
-        // W11 (ADR-067) — выбор ветки квест-развилки. Callback `questBranch_<quest_id>`.
+        // W11 (ADR-067) / d3-on-branching-1128 — ветка квест-развилки: `questBranchOk_<quest_id>_<fp>` —
+        // подтверждение из превью (отпечаток сверяется под блокировкой), `questBranch_<quest_id>` — превью.
+        // Один экшен разбирает оба по первому сегменту; длинный префикс — первым.
+        'questBranchOk' => \App\Controllers\Telegram\Commands\Actions\Quest\QuestBranchChooseAction::class,
         'questBranch' => \App\Controllers\Telegram\Commands\Actions\Quest\QuestBranchChooseAction::class,
         // ADR-088 — generic-старт STANDALONE расширенных квестов. Callback `questStart<TitleEn>`.
         // ⚠️ exact-роуты questStartExplore30Cells/300Cells/AllBiomes/FirstAidkitBasic ловятся РАНЬШЕ.

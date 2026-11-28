@@ -96,7 +96,8 @@ use InvalidArgumentException;
  * квестов, задания дня), три списка квестов и развилки ({@see QuestListService}), карточка квеста из строки
  * `quests`, «События» ({@see EventsModelService}). Старт квеста ({@see questStart()}, `:quest_start`) и выбор
  * ветки ({@see questBranch()}, `:quest_branch`) — ядро бота под блокировкой строки персонажа, один раз на
- * `intent_id`. Выключенный хаб или задания дня — строка-замок. «⛔️ Прервать» и «🌐 Квестомания» — мост от
+ * `intent_id`; ветку выбирают только из превью (`section=branch`, {@see QuestListService::branchPreview()}) с её
+ * отпечатком `fp` (d3-on-branching-1128). Выключенный хаб или задания дня — строка-замок. «⛔️ Прервать» и «🌐 Квестомания» — мост от
  * `/tasks` бота ({@see tasksRoute()}).
  *
  * w2-n6-trade-storage-03: «🛒 Магазин» (`view=shop`) — хаб, продажа по редкости, карточка ресурса с ценой и
@@ -201,7 +202,7 @@ class WebNativeScreenService
     ];
 
     /** «📋 Дела»: разделы экрана и мутации с дедупом по `intent_id`. */
-    public const TASK_SECTIONS   = ['hub', 'active', 'available', 'completed', 'events', 'quest'];
+    public const TASK_SECTIONS   = ['hub', 'active', 'available', 'completed', 'events', 'quest', 'branch'];
     public const OP_QUEST_START  = 'quest_start';
     public const OP_QUEST_BRANCH = 'quest_branch';
 
@@ -1242,7 +1243,9 @@ class WebNativeScreenService
      * Модель экрана «📋 Дела»: `hub` — задачи с таймером, сводка квестов, задания дня (замок, если хаб или
      * задания дня выключены — те же флаги, что у бота); `active` / `available` (с замками цепочки и
      * развилками) / `completed` — списки квестов; `quest` — карточка квеста `id` из строки `quests` со статусом
-     * у персонажа; `events` — активные и прошедшие события. Неизвестный раздел — хаб, чужой квест — «Доступные».
+     * у персонажа; `branch` — превью ветки развилки `id` ({@see QuestListService::branchPreview()}: описание, замок
+     * по уровню, что закроется, отпечаток для подтверждения); `events` — активные и прошедшие события. Неизвестный
+     * раздел — хаб, чужой квест или ветка не из ждущих развилок — «Доступные».
      *
      * @param TasksNav $nav
      *
@@ -1262,6 +1265,7 @@ class WebNativeScreenService
             'available'     => [],
             'completed'     => [],
             'branches'      => [],
+            'branch'        => null,
             'card'          => null,
             'events'        => null,
         ];
@@ -1289,8 +1293,10 @@ class WebNativeScreenService
             $model['completed'] = $this->questLists->completed($characterId);
         } elseif ($section === 'quest') {
             $model['card'] = $this->questCard($characterId, $nav['id'] ?? 0);
+        } elseif ($section === 'branch') {
+            $model['branch'] = $this->questLists->branchPreview($characterId, $nav['id'] ?? 0);
         }
-        if ($section === 'available' || ($section === 'quest' && $model['card'] === null)) {
+        if ($section === 'available' || ($section === 'quest' && $model['card'] === null) || ($section === 'branch' && $model['branch'] === null)) {
             $model['section']   = 'available';
             $model['available'] = $this->questLists->available($characterId);
             $model['branches']  = $this->questLists->branches($characterId);
@@ -1332,31 +1338,52 @@ class WebNativeScreenService
 
     /**
      * Выбор ветки развилки из веба: то же ядро, что у бота ({@see QuestChainService::chooseBranch()} — под
-     * блокировкой строки персонажа), один раз на `intent_id`. Выбор необратим.
+     * блокировкой строки персонажа, со сверкой отпечатка `$fingerprint`, который превью положило в форму), один
+     * раз на `intent_id`. Выбор необратим; изменившаяся развилка — «развилка изменилась», повтор — «уже выбрано».
      *
      * @return string|null ответ для игрока; null — повтор того же намерения
      *
-     * @throws InvalidArgumentException плохой квест или намерение
+     * @throws InvalidArgumentException плохой квест, отпечаток или намерение
      */
-    public function questBranch(int $accountId, int $characterId, int $questId, string $intentId): ?string
+    public function questBranch(int $accountId, int $characterId, int $questId, string $fingerprint, string $intentId): ?string
+    {
+        return $this->questBranchOutcome($accountId, $characterId, $questId, $fingerprint, $intentId)['alert'];
+    }
+
+    /**
+     * {@see questBranch()} с исходом: `refused` — ядро отказало (развилка изменилась, уровень, уже выбрано…),
+     * экран возвращает игрока в «Доступные», куда зовёт текст отказа; иначе — выбор сделан или это повтор
+     * того же намерения (d3-on-branching-1128, ревью 1).
+     *
+     * @return array{alert:?string, refused:bool}
+     *
+     * @throws InvalidArgumentException плохой квест, отпечаток или намерение
+     */
+    public function questBranchOutcome(int $accountId, int $characterId, int $questId, string $fingerprint, string $intentId): array
     {
         if ($questId <= 0) {
             throw new InvalidArgumentException('bad branch id');
         }
+        if (preg_match('/^[0-9a-f]{' . QuestChainService::FINGERPRINT_LENGTH . '}$/', $fingerprint) !== 1) {
+            throw new InvalidArgumentException('bad branch fingerprint');
+        }
         self::assertIntent($intentId);
         if (! $this->claim($accountId, $intentId, ':' . self::OP_QUEST_BRANCH)) {
-            return null;
+            return ['alert' => null, 'refused' => false];
         }
-        $out = $this->chain->chooseBranch($characterId, $questId);
+        $out = $this->chain->chooseBranch($characterId, $questId, $fingerprint);
         if (! $out['ok']) {
             $this->logRejected($characterId, 'QUEST_BRANCH_' . $questId, $out['reason']);
 
-            return QuestChainService::branchRefusalText($out['reason']);
+            return ['alert' => QuestChainService::branchRefusalText($out['reason'], $out['min_level']), 'refused' => true];
         }
         $title = $out['title_ru'] !== '' ? $out['title_ru'] : 'выбранный путь';
 
-        return "🔀 Путь выбран: {$title}." . ($out['reward'] > 0 ? " Награда за завершение: {$out['reward']} золота." : '')
-            . ' Остальные ветки этой развилки закрыты.';
+        return [
+            'alert'   => "🔀 Путь выбран: {$title}." . ($out['reward'] > 0 ? " Награда за завершение: {$out['reward']} золота." : '')
+                . ' Остальные ветки этой развилки закрыты.',
+            'refused' => false,
+        ];
     }
 
     /**

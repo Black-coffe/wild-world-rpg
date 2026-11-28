@@ -19,11 +19,23 @@ use Config\Database;
  * {@see QuestChainService::pendingBranchesForCharacter()} (`quests.branching_enabled`): один источник
  * для обоих клиентов.
  *
+ * d3-on-branching-1128 S2: превью ветки развилки ({@see branchPreview()}) и тексты развилки
+ * ({@see BRANCH_PICK_HINT}, {@see branchLockText()}, {@see branchClosesText()}) — тоже здесь: бот и веб
+ * рисуют одну и ту же развилку одними словами, отличается только разметка.
+ *
  * @phpstan-type QuestRow array{id: int, title_en: string, title_ru: string, description: string, reward: int, reward_type_ru: string}
  * @phpstan-type AvailableRow array{id: int, title_en: string, title_ru: string, description: string, reward: int, reward_type_ru: string, locked: bool, lock_reason: string, prereq_title_ru: string}
+ * @phpstan-type BranchOption array{quest_id:int,title_en:string,title_ru:string,label:string,description:string,min_level:int,locked:bool,fingerprint:string}
+ * @phpstan-type BranchPreview array{branch_point_ru:string,option:BranchOption,closes:list<string>}
  */
 final class QuestListService
 {
+    /** Подсказка под списком веток: тап открывает превью, выбор — только подтверждением. */
+    public const BRANCH_PICK_HINT = 'Нажми на путь — сначала покажу, что он значит. Выбор — только после подтверждения.';
+
+    /** Ответ на превью ветки, которой нет среди ждущих выбора развилок персонажа. */
+    public const BRANCH_GONE_TEXT = '🔀 Этой развилки сейчас нет среди твоих: путь уже выбран или ещё не открыт. Свежий список — в «📜 Доступные квесты».';
+
     private const REWARD_TYPES = [
         'gold'       => 'золото',
         'experience' => 'опыт',
@@ -80,11 +92,65 @@ final class QuestListService
     /**
      * Развилки цепочек, ждущие выбора (пусто при `quests.branching_enabled` = OFF).
      *
-     * @return list<array{branch_point_ru:string,options:list<array{quest_id:int,title_en:string,title_ru:string,label:string}>}>
+     * @return list<array{branch_point_ru:string,options:list<BranchOption>}>
      */
     public function branches(int $characterId): array
     {
         return $characterId > 0 ? (new QuestChainService())->pendingBranchesForCharacter($characterId) : [];
+    }
+
+    /**
+     * Превью ветки `$questId` для экрана «выбрать навсегда»: сама ветка (описание, замок по уровню, отпечаток
+     * для подтверждения), точка развилки и подписи веток, которые закроются. Null — этой ветки нет среди ждущих
+     * выбора развилок персонажа (путь уже выбран, точка не пройдена, флаг выключен). Ничего не пишет.
+     *
+     * @return BranchPreview|null
+     */
+    public function branchPreview(int $characterId, int $questId): ?array
+    {
+        if ($questId <= 0) {
+            return null;
+        }
+        foreach ($this->branches($characterId) as $fork) {
+            foreach ($fork['options'] as $opt) {
+                if ($opt['quest_id'] !== $questId) {
+                    continue;
+                }
+                $closes = [];
+                foreach ($fork['options'] as $other) {
+                    if ($other['quest_id'] !== $questId) {
+                        $closes[] = $other['label'];
+                    }
+                }
+
+                return ['branch_point_ru' => $fork['branch_point_ru'], 'option' => $opt, 'closes' => $closes];
+            }
+        }
+
+        return null;
+    }
+
+    /** Ветка выше уровня персонажа — строка замка «🔒 Название (нужно: N уровень)» (UX-DISCOVERABILITY). */
+    public static function branchLockText(string $label, int $minLevel): string
+    {
+        return "🔒 {$label} (нужно: {$minLevel} уровень)";
+    }
+
+    /**
+     * Предупреждение превью: выбор навсегда и какие пути закроются.
+     *
+     * @param list<string> $closes подписи остальных веток развилки
+     */
+    public static function branchClosesText(array $closes): string
+    {
+        if ($closes === []) {
+            return '⚠️ Выбор навсегда — назад дороги нет.';
+        }
+        $names = implode(', ', array_map(static fn (string $l): string => "«{$l}»", $closes));
+
+        return count($closes) === 1
+            ? "⚠️ Выбор навсегда: после него путь {$names} закроется — назад дороги нет."
+            : "⚠️ Выбор навсегда: после него пути {$names} закроются — назад дороги нет.";
     }
 
     public static function rewardTypeRu(mixed $type): string

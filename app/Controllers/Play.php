@@ -62,7 +62,8 @@ use InvalidArgumentException;
  * w2-n5-deeds-03: `view=tasks` + `section`/`id` — экран «📋 Дела» (хаб, списки квестов, карточка квеста, события;
  * без JS — PRG на `/play?view=tasks&…`); `op=quest_start` и `op=quest_branch` + `id` + `intent_id` — старт квеста и
  * выбор ветки тем же ядром, что у бота (проверка и вставка под блокировкой строки персонажа). Повтор `intent_id`
- * ничего не делает.
+ * ничего не делает. Ветка выбирается только из превью `section=branch` и несёт `fp` — отпечаток развилки
+ * (d3-on-branching-1128); без него или с битым — 400.
  *
  * w2-n6-trade-storage-03: `view=shop` + `section`/`r`/`id`/`pct` — экран «🛒 Магазин» (хаб, продажа по редкости,
  * карточка, покупка, превью опта; без JS — PRG на `/play?view=shop&…`); `op=sell|buy` + `id` + `qty` и
@@ -364,17 +365,29 @@ class Play extends BaseController
             && in_array($op, [WebNativeScreenService::OP_QUEST_START, WebNativeScreenService::OP_QUEST_BRANCH], true)) {
             $intentId = $this->request->getPost('intent_id');
             $intentId = is_string($intentId) ? $intentId : '';
+            // d3-on-branching-1128: ветка — только с отпечатком развилки из превью (сверяет ядро под блокировкой).
+            $fp      = $this->request->getPost('fp');
+            $refused = false;
             try {
-                $alert = $op === WebNativeScreenService::OP_QUEST_START
-                    ? $this->native()->questStart($accountId, $characterId, $tasks['id'] ?? 0, $intentId)
-                    : $this->native()->questBranch($accountId, $characterId, $tasks['id'] ?? 0, $intentId);
+                if ($op === WebNativeScreenService::OP_QUEST_START) {
+                    $alert = $this->native()->questStart($accountId, $characterId, $tasks['id'] ?? 0, $intentId);
+                } else {
+                    $branch  = $this->native()->questBranchOutcome($accountId, $characterId, $tasks['id'] ?? 0, is_string($fp) ? $fp : '', $intentId);
+                    $alert   = $branch['alert'];
+                    $refused = $branch['refused'];
+                }
             } catch (InvalidArgumentException $e) {
                 log_message('info', '[Play.view] quest ' . $op . ' rejected: ' . $e->getMessage());
 
                 return $this->rejected($characterId);
             }
-            // Старт — карточка квеста (теперь «идёт»), ветка — список активных.
-            $tasks = $op === WebNativeScreenService::OP_QUEST_START ? ['section' => 'quest'] + $tasks : ['section' => 'active'];
+            // Старт — карточка квеста (теперь «идёт»); выбранная ветка — список активных; отказ ядра — «Доступные»,
+            // откуда текст отказа зовёт открыть развилку заново.
+            $tasks = match (true) {
+                $op === WebNativeScreenService::OP_QUEST_START => ['section' => 'quest'] + $tasks,
+                $refused                                       => ['section' => 'available'],
+                default                                        => ['section' => 'active'],
+            };
         } elseif ($view === WebNativeScreenService::VIEW_BASE && $op === WebNativeScreenService::OP_BUILD_START) {
             $intentId = $this->request->getPost('intent_id');
             try {

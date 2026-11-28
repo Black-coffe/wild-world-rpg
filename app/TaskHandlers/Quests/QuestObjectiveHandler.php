@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\TaskHandlers\Quests;
 
 use App\Attributes\HandlerKey;
+use App\Controllers\Telegram\Commands\Actions\Quest\QuestBranchChooseAction;
 use App\Models\CharacterModel;
 use App\Models\CraftedItemsModel;
 use App\Models\ExploredCellsModel;
@@ -12,7 +13,10 @@ use App\Models\QuestStepsModel;
 use App\Models\TelegramUserModel;
 use App\Services\Endgame\EndgameProgressionService;
 use App\Services\GameSettings\GameSettingsService;
+use App\Services\Display\MarkdownSafe;
 use App\Services\Quest\QuestChainService;
+use App\Services\Quest\QuestListService;
+use App\Services\Telegram\TelegramChatResolver;
 use App\TaskHandlers\BaseTaskHandler;
 use CodeIgniter\Database\BaseConnection;
 
@@ -450,39 +454,33 @@ class QuestObjectiveHandler extends BaseTaskHandler
     /**
      * @param array<string,mixed> $character
      * @param list<string> $advanced
-     * @param list<array{quest_id:int,title_en:string,title_ru:string,label:string}> $branchOptions
+     * @param list<array{quest_id:int,title_en:string,title_ru:string,label:string,description:string,min_level:int,locked:bool,fingerprint:string}> $branchOptions
      */
     private function notify(array $character, string $titleRu, int $reward, array $advanced, array $branchOptions = []): void
     {
-        $chatId = $this->resolveChatId($character);
-        if ($chatId === 0) {
+        // d3-on-branching-1128 S2: чат — через общий резолвер фонового слоя (настоящий Telegram или
+        // виртуальный чат веб-игрока, ADR-189: доставка во «входящие» `/play`); пропуск — только null.
+        $charId = is_numeric($character['id'] ?? null) ? (int) $character['id'] : 0;
+        $chatId = (new TelegramChatResolver())->chatIdForCharacter($charId);
+        if ($chatId === null) {
             return;
         }
 
-        // W11 (ADR-067): branch-point завершён → развилка с выбором пути.
+        // W11 (ADR-067): branch-point завершён → развилка. d3-on-branching-1128 S2: под веткой — её
+        // описание, ветка выше уровня — замок; кнопки открывают превью, выбор — только подтверждением.
         if (!empty($branchOptions)) {
             $msg  = "🔀 *Развилка!*\n";
-            $msg .= "✅ *{$titleRu}*";
+            $msg .= '✅ *' . MarkdownSafe::text($titleRu) . '*';
             if ($reward > 0) {
                 $msg .= " (+{$reward} золота)";
             }
-            $msg .= "\n\nВыбери, как продолжить — *решение необратимо*:";
+            $msg .= "\n\nВыбери, как продолжить — *решение необратимо*:\n";
+            $msg .= QuestBranchChooseAction::optionLines($branchOptions);
+            $msg .= "\n" . QuestListService::BRANCH_PICK_HINT;
 
-            $rows = [];
-            $pair = [];
-            foreach ($branchOptions as $opt) {
-                $pair[] = ['text' => $opt['label'], 'callback_data' => 'questBranch_' . $opt['quest_id']];
-                if (count($pair) === 2) {
-                    $rows[] = $pair;
-                    $pair = [];
-                }
-            }
-            if (!empty($pair)) {
-                $rows[] = $pair;
-            }
             $this->safeSendMessage($chatId, $msg, [
                 'parse_mode'   => 'Markdown',
-                'reply_markup' => json_encode(['inline_keyboard' => $rows]),
+                'reply_markup' => json_encode(['inline_keyboard' => QuestBranchChooseAction::optionButtons($branchOptions)]),
             ]);
             return;
         }

@@ -3,6 +3,7 @@
 namespace App\Controllers\Telegram\Commands\Actions\Quest;
 
 use App\Controllers\Telegram\Commands\Actions\BaseAction;
+use App\Services\Display\MarkdownSafe;
 use App\Services\Notifications\MediaSender;
 use App\Services\Quest\QuestListService;
 use Longman\TelegramBot\Entities\ServerResponse;
@@ -40,17 +41,16 @@ class AvailableQuests extends BaseAction
             $text = "На данный момент нет доступных квестов. Проверьте позже!";
         } else {
             $text = "*📜 Доступные квесты:*\n\n";
-            // W11: развилки цепочек — выбор необратим, показываем первыми.
+            // W11: развилки цепочек — выбор необратим, показываем первыми. d3-on-branching-1128 S2: под
+            // веткой — её описание, ветка выше уровня — замок; кнопка открывает превью, выбор — только из него.
             if (! empty($pendingBranches)) {
                 $text .= "*🔀 Развилка цепочки!* Выбери путь — решение необратимо:\n";
                 foreach ($pendingBranches as $pb) {
-                    $bp = $pb['branch_point_ru'] !== '' ? $pb['branch_point_ru'] : 'развилки';
-                    $text .= "\n_После «{$bp}»:_\n";
-                    foreach ($pb['options'] as $opt) {
-                        $text .= "• {$opt['label']}\n";
-                    }
+                    $bp = MarkdownSafe::text($pb['branch_point_ru']);
+                    $text .= "\n_После «" . ($bp !== '' ? $bp : 'развилки') . "»:_\n";
+                    $text .= QuestBranchChooseAction::optionLines($pb['options']);
                 }
-                $text .= "\n";
+                $text .= "\n" . QuestListService::BRANCH_PICK_HINT . "\n\n";
             }
             if (empty($availableQuests) && empty($lockedQuests)) {
                 $text .= "_Других открытых квестов сейчас нет._\n";
@@ -87,24 +87,16 @@ class AvailableQuests extends BaseAction
 
     /**
      * @param list<array{title_en: string, title_ru: string}> $quests
-     * @param list<array{branch_point_ru:string,options:list<array{quest_id:int,title_en:string,title_ru:string,label:string}>}> $pendingBranches
+     * @param list<array{branch_point_ru:string,options:list<array{quest_id:int,title_en:string,title_ru:string,label:string,description:string,min_level:int,locked:bool,fingerprint:string}>}> $pendingBranches
      * @return array{inline_keyboard: list<list<array{text: string, callback_data: string}>>}
      */
     private function generateQuestKeyboard(array $quests, array $pendingBranches = []): array
     {
         $keyboard = ['inline_keyboard' => []];
 
-        // W11 (ADR-067): кнопки выбора веток развилки — первыми, паковка 2/строку.
+        // W11 (ADR-067): кнопки веток развилки — первыми, паковка 2/строку; каждая открывает превью.
         foreach ($pendingBranches as $pb) {
-            $branchRow = [];
-            foreach ($pb['options'] as $opt) {
-                $branchRow[] = ['text' => $opt['label'], 'callback_data' => 'questBranch_' . $opt['quest_id']];
-                if (count($branchRow) === 2) {
-                    $keyboard['inline_keyboard'][] = $branchRow;
-                    $branchRow = [];
-                }
-            }
-            if (! empty($branchRow)) {
+            foreach (QuestBranchChooseAction::optionButtons($pb['options']) as $branchRow) {
                 $keyboard['inline_keyboard'][] = $branchRow;
             }
         }

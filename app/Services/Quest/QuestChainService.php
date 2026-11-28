@@ -7,6 +7,7 @@ namespace App\Services\Quest;
 use App\Models\QuestModel;
 use App\Models\QuestStepsModel;
 use App\Services\GameSettings\GameSettingsService;
+use CodeIgniter\Database\BaseResult;
 use Config\Database;
 
 /**
@@ -254,6 +255,14 @@ final class QuestChainService
      */
     public function branchLabelOf(array $quest): string
     {
+        return self::labelFrom($quest);
+    }
+
+    /**
+     * @param array<int|string,mixed> $quest
+     */
+    private static function labelFrom(array $quest): string
+    {
         $l = $quest['branch_label'] ?? null;
         if (is_string($l) && trim($l) !== '') {
             return trim($l);
@@ -269,7 +278,7 @@ final class QuestChainService
      * branch-квесты с prerequisite=$prereqTitleEn существуют, и персонаж ещё ни одну
      * ветку не выбрал). Killswitch OFF → [] (dormant).
      *
-     * @return list<array{quest_id:int,title_en:string,title_ru:string,label:string}>
+     * @return list<array{quest_id:int,title_en:string,title_ru:string,label:string,description:string,min_level:int,locked:bool,fingerprint:string}>
      */
     public function pendingBranchOptions(int $characterId, string $prereqTitleEn): array
     {
@@ -291,13 +300,16 @@ final class QuestChainService
         if ($questStepsModel->countStepsForQuests($characterId, $branchIds) > 0) {
             return [];
         }
-        return $this->mapBranchOptions($branches);
+        return $this->mapBranchOptions($branches, $this->characterLevel($characterId));
     }
 
     /**
      * Все pending-развилки персонажа (для hub-экрана AvailableQuests). Killswitch OFF → [].
+     * Развилку видит только тот, кто завершил её точку (prerequisite); для W12-эпилогов это финал
+     * фракционной цепочки — у строк эпилогов нет faction_id. Ветка выше уровня персонажа остаётся в
+     * списке с `locked` (UX-DISCOVERABILITY: вход виден, причина названа).
      *
-     * @return list<array{branch_point_ru:string,options:list<array{quest_id:int,title_en:string,title_ru:string,label:string}>}>
+     * @return list<array{branch_point_ru:string,options:list<array{quest_id:int,title_en:string,title_ru:string,label:string,description:string,min_level:int,locked:bool,fingerprint:string}>}>
      */
     public function pendingBranchesForCharacter(int $characterId): array
     {
@@ -332,15 +344,17 @@ final class QuestChainService
             $groups[$key]['quests'][] = $q;
         }
 
-        $out = [];
+        $out   = [];
+        $level = null;
         foreach ($groups as $g) {
             $ids = $this->questIds($g['quests']);
             if ($ids === [] || $questStepsModel->countStepsForQuests($characterId, $ids) > 0) {
                 continue; // выбор уже сделан или нет валидных веток
             }
-            $out[] = [
+            $level ??= $this->characterLevel($characterId);
+            $out[]   = [
                 'branch_point_ru' => $questModel->titleRuByEn($g['prereq']),
-                'options'         => $this->mapBranchOptions($g['quests']),
+                'options'         => $this->mapBranchOptions($g['quests'], $level),
             ];
         }
         return $out;
@@ -348,18 +362,26 @@ final class QuestChainService
 
     /**
      * Зафиксировать выбор ветки развилки: валидирует (branching on / квест — ветка /
-     * prerequisite завершён / квест active / сиблинг ещё не выбран) и создаёт quest_steps
-     * для выбранной ветки. Идемпотентно (повтор → already_chosen).
+     * prerequisite завершён / квест active / сиблинг ещё не выбран / отпечаток совпал /
+     * уровень персонажа ≥ min_level ветки) и создаёт quest_steps для выбранной ветки.
+     * Идемпотентно (повтор → already_chosen).
      *
      * w2-n5-deeds-01: проверка «сиблинг ещё не выбран» и вставка — в одной транзакции под
      * `SELECT … FOR UPDATE` строки персонажа. Двойной тап или бот+веб одновременно по двум веткам
      * одной развилки: второй ждёт первого и получает already_chosen, второй строки нет.
      *
-     * @return array{ok:bool,reason:string,title_ru:string,reward:int}
+     * d3-on-branching-1128 (`.claude/rules/game-integrity.md`, повтор подтверждения необратимого):
+     * `$fingerprint` — отпечаток {@see branchFingerprint()}, который игрок видел в превью. Под той же
+     * блокировкой сиблинги перечитываются и отпечаток пересчитывается; не совпал → fork_changed, строки
+     * нет. Уровень персонажа читается той же блокирующей выборкой; ниже min_level → level_locked.
+     * Отпечаток обязателен: оба экрана выбирают только из превью (`questBranchOk_<id>_<fp>` в боте,
+     * `op=quest_branch` с `fp` на `/play`).
+     *
+     * @return array{ok:bool,reason:string,title_ru:string,reward:int,min_level:int}
      */
-    public function chooseBranch(int $characterId, int $questId): array
+    public function chooseBranch(int $characterId, int $questId, string $fingerprint): array
     {
-        $fail = static fn (string $reason): array => ['ok' => false, 'reason' => $reason, 'title_ru' => '', 'reward' => 0];
+        $fail = static fn (string $reason, int $minLevel = 0): array => ['ok' => false, 'reason' => $reason, 'title_ru' => '', 'reward' => 0, 'min_level' => $minLevel];
 
         if (! $this->branchingEnabled()) {
             return $fail('disabled');
@@ -388,29 +410,46 @@ final class QuestChainService
             return $fail('prereq_not_met');
         }
 
-        // Сиблинги той же развилки (тот же prerequisite + тот же branch_group).
         $group    = $this->branchGroupOf($quest);
-        $siblings = $questModel->getActiveBranchQuests($prereq);
-        $siblingIds = [];
-        foreach ($siblings as $s) {
-            if ($this->branchGroupOf($s) === $group && is_numeric($s['id'] ?? null)) {
-                $siblingIds[] = (int) $s['id'];
-            }
-        }
-        if (! in_array($questId, $siblingIds, true)) {
-            $siblingIds[] = $questId;
-        }
-
-        $titleRu = is_string($quest['title_ru'] ?? null) ? $quest['title_ru'] : 'Этап развилки';
-        $db      = Database::connect();
+        $titleRu  = is_string($quest['title_ru'] ?? null) ? $quest['title_ru'] : 'Этап развилки';
+        $db       = Database::connect();
         $db->transBegin();
         try {
-            $db->query('SELECT id FROM characters WHERE id = ? FOR UPDATE', [$characterId]);
+            $lock  = $db->query('SELECT id, level FROM characters WHERE id = ? FOR UPDATE', [$characterId]);
+            $row   = $lock instanceof BaseResult ? $lock->getRowArray() : null;
+            $level = is_array($row) && is_numeric($row['level'] ?? null) ? (int) $row['level'] : 0;
+
+            // Сиблинги той же развилки (тот же prerequisite + тот же branch_group) — под блокировкой:
+            // отпечаток сверяется с развилкой, какой она есть в момент записи.
+            // Выбранная ветка — тоже из этой выборки: подпись, описание и уровень, какими их видит игрок сейчас.
+            $siblings   = $questModel->getActiveBranchQuests($prereq);
+            $siblingIds = $this->siblingIdsOf($siblings, $group);
+            if (! in_array($questId, $siblingIds, true)) {
+                $siblingIds[] = $questId;
+            }
+            $chosen = $quest;
+            foreach ($siblings as $b) {
+                if (is_numeric($b['id'] ?? null) && (int) $b['id'] === $questId) {
+                    $chosen = $b;
+                    break;
+                }
+            }
+            $minLevel = $this->minLevelOf($chosen);
+
+            $refusal = null;
             if ($questStepsModel->countStepsForQuests($characterId, $siblingIds) > 0) {
+                $refusal = $fail('already_chosen');
+            } elseif (! hash_equals(self::branchFingerprint($group, $siblingIds, $chosen), $fingerprint)) {
+                $refusal = $fail('fork_changed');
+            } elseif ($level < $minLevel) {
+                $refusal = $fail('level_locked', $minLevel);
+            }
+            if ($refusal !== null) {
                 $db->transRollback();
 
-                return $fail('already_chosen');
+                return $refusal;
             }
+
             $questStepsModel->insert([
                 'quest_id'     => $questId,
                 'character_id' => $characterId,
@@ -418,6 +457,13 @@ final class QuestChainService
                 'description'  => $titleRu,
                 'is_completed' => 0,
             ]);
+            if ($db->transStatus() === false) {
+                // Упавший внутри транзакции запрос CI4 не бросает (`.claude/rules/tests.md`).
+                $db->transRollback();
+                $db->resetTransStatus();
+
+                return $fail('not_found');
+            }
             $db->transCommit();
         } catch (\Throwable $e) {
             $db->transRollback();
@@ -426,47 +472,132 @@ final class QuestChainService
         }
 
         return [
-            'ok'       => true,
-            'reason'   => '',
-            'title_ru' => $titleRu,
-            'reward'   => is_numeric($quest['reward'] ?? null) ? (int) $quest['reward'] : 0,
+            'ok'        => true,
+            'reason'    => '',
+            'title_ru'  => $titleRu,
+            'reward'    => is_numeric($quest['reward'] ?? null) ? (int) $quest['reward'] : 0,
+            'min_level' => $minLevel,
         ];
     }
 
     /**
-     * Текст отказа {@see chooseBranch()} для игрока — один для бота и веба (w2-n5-deeds-01).
+     * Короткий отпечаток развилки, которую игрок видел в превью: группа, отсортированные id сиблингов и
+     * выбранная ветка с тем, что о ней написано на экране, — подпись, описание и `min_level`. Правка любого из
+     * них админом между превью и подтверждением даёт fork_changed (d3-on-branching-1128, ревью 1). Влезает в
+     * callback_data Telegram (64 байта) вместе с маршрутом и id квеста.
+     *
+     * @param list<int>               $siblingIds
+     * @param array<int|string,mixed> $chosen     строка `quests` выбранной ветки
      */
-    public static function branchRefusalText(string $reason): string
+    public static function branchFingerprint(string $group, array $siblingIds, array $chosen): string
+    {
+        $ids = array_values(array_unique(array_map('intval', $siblingIds)));
+        sort($ids);
+        $chosenId    = is_numeric($chosen['id'] ?? null) ? (int) $chosen['id'] : 0;
+        $description = is_string($chosen['description'] ?? null) ? trim($chosen['description']) : '';
+        $payload     = json_encode([$group, $ids, $chosenId, self::labelFrom($chosen), $description, self::minLevelFrom($chosen)], JSON_UNESCAPED_UNICODE);
+
+        return substr(hash('sha256', is_string($payload) ? $payload : ''), 0, self::FINGERPRINT_LENGTH);
+    }
+
+    /**
+     * min_level ветки (0 — без гейта уровня).
+     *
+     * @param array<int|string,mixed> $quest
+     */
+    public function minLevelOf(array $quest): int
+    {
+        return self::minLevelFrom($quest);
+    }
+
+    /**
+     * @param array<int|string,mixed> $quest
+     */
+    private static function minLevelFrom(array $quest): int
+    {
+        $l = $quest['min_level'] ?? null;
+
+        return is_numeric($l) && (int) $l > 0 ? (int) $l : 0;
+    }
+
+    /** Уровень персонажа (0 — персонажа нет). */
+    private function characterLevel(int $characterId): int
+    {
+        $res = Database::connect()->query('SELECT level FROM characters WHERE id = ?', [$characterId]);
+        $row = $res instanceof BaseResult ? $res->getRowArray() : null;
+
+        return is_array($row) && is_numeric($row['level'] ?? null) ? (int) $row['level'] : 0;
+    }
+
+    /**
+     * @param list<array<int|string,mixed>> $branches
+     * @return list<int>
+     */
+    private function siblingIdsOf(array $branches, string $group): array
+    {
+        $ids = [];
+        foreach ($branches as $b) {
+            if ($this->branchGroupOf($b) === $group && is_numeric($b['id'] ?? null)) {
+                $ids[] = (int) $b['id'];
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Длина отпечатка развилки в callback_data: идентификатор формата, не баланс. 8 hex — 32 бита, этого
+     * хватает, чтобы случайно не совпасть с изменённой развилкой, и маршрут с id квеста остаётся в 64 байтах.
+     */
+    public const FINGERPRINT_LENGTH = 8;
+
+    /**
+     * Текст отказа {@see chooseBranch()} для игрока — один для бота и веба (w2-n5-deeds-01).
+     * `$minLevel` — уровень ветки для отказа level_locked (из `min_level` ответа chooseBranch).
+     */
+    public static function branchRefusalText(string $reason, int $minLevel = 0): string
     {
         return match ($reason) {
             'disabled'       => '🔀 Развилки квестов сейчас недоступны.',
             'already_chosen' => '🔀 Ты уже выбрал путь на этой развилке — назад дороги нет.',
             'prereq_not_met' => '🔀 Эта развилка ещё не открыта.',
             'inactive'       => '🔀 Эта ветка больше недоступна.',
+            'fork_changed'   => '🔀 Развилка изменилась, пока ты читал. Открой её заново из «Доступных квестов».',
+            'level_locked'   => $minLevel > 0 ? "🔒 Этот путь откроется с {$minLevel} уровня." : '🔒 Этот путь пока закрыт по уровню.',
             default          => '🔀 Не удалось выбрать путь. Попробуй из «Доступных квестов».',
         };
     }
 
     /**
+     * Опции развилки для экрана. `fingerprint` — отпечаток {@see branchFingerprint()} по сиблингам той же
+     * группы из `$branches`: экран кладёт его в подтверждение, chooseBranch сверяет под блокировкой.
+     * `locked` — уровень персонажа ниже `min_level` ветки (экран показывает «🔒 … (нужно: N уровень)»).
+     *
      * @param list<array<int|string,mixed>> $branches
-     * @return list<array{quest_id:int,title_en:string,title_ru:string,label:string}>
+     * @return list<array{quest_id:int,title_en:string,title_ru:string,label:string,description:string,min_level:int,locked:bool,fingerprint:string}>
      */
-    private function mapBranchOptions(array $branches): array
+    private function mapBranchOptions(array $branches, int $characterLevel): array
     {
         $out = [];
         foreach ($branches as $b) {
-            if ($this->branchGroupOf($b) === '') {
+            $group = $this->branchGroupOf($b);
+            if ($group === '') {
                 continue;
             }
             $qId = is_numeric($b['id'] ?? null) ? (int) $b['id'] : 0;
             if ($qId === 0) {
                 continue;
             }
-            $out[] = [
-                'quest_id' => $qId,
-                'title_en' => is_string($b['title_en'] ?? null) ? $b['title_en'] : '',
-                'title_ru' => is_string($b['title_ru'] ?? null) ? $b['title_ru'] : '',
-                'label'    => $this->branchLabelOf($b),
+            $minLevel = $this->minLevelOf($b);
+            $out[]    = [
+                'quest_id'    => $qId,
+                'title_en'    => is_string($b['title_en'] ?? null) ? $b['title_en'] : '',
+                'title_ru'    => is_string($b['title_ru'] ?? null) ? $b['title_ru'] : '',
+                'label'       => $this->branchLabelOf($b),
+                'description' => is_string($b['description'] ?? null) ? trim($b['description']) : '',
+                'min_level'   => $minLevel,
+                'locked'      => $characterLevel < $minLevel,
+                'fingerprint' => self::branchFingerprint($group, $this->siblingIdsOf($branches, $group), $b),
             ];
         }
         return $out;

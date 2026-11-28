@@ -9,6 +9,9 @@
  * (`data-ends-at`, тикает `wildworld-play.js`) и «⛔️ Прервать» мостом, сводка квестов, задания дня с прогрессом
  * и наградой. Выключенный хаб или задания дня — замок «🔒 … (нужно: …)» с объяснением, как у бота раздел
  * закрыт. «Начать» и выбор ветки — `op=quest_start|quest_branch` с `intent_id`. «🌐 Квестомания» — мост.
+ * d3-on-branching-1128 S2: под веткой развилки — описание, ветка выше уровня — замок; кнопка ветки открывает
+ * превью (`section=branch`): что ветка значит, что закроется, «✅ Выбрать навсегда» с отпечатком `fp` и «◀️ Назад».
+ * Тексты развилки — из {@see \App\Services\Quest\QuestListService}, те же, что у бота.
  * Всё текстом, без картинок; id персонажа в разметку не идут.
  *
  * @var array<string, mixed> $tasks
@@ -22,6 +25,7 @@ $viewUrl   = base_url('play/view');
 $section   = is_string($t['section'] ?? null) ? $t['section'] : 'hub';
 $hub       = is_array($t['hub'] ?? null) ? $t['hub'] : null;
 $card      = is_array($t['card'] ?? null) ? $t['card'] : null;
+$branchPv  = is_array($t['branch'] ?? null) ? $t['branch'] : null;
 $events    = is_array($t['events'] ?? null) ? $t['events'] : null;
 $list      = static fn (string $key): array => is_array($t[$key] ?? null) ? $t[$key] : [];
 $str       = static fn (mixed $v, string $d = ''): string => is_scalar($v) && (string) $v !== '' ? (string) $v : $d;
@@ -43,11 +47,20 @@ $go = static function (string $to, ?int $id, string $text, string $class) use ($
         . '<button class="' . esc($class, 'attr') . '" type="submit">' . esc($text) . '</button></form>';
 };
 
-/** Мутация «Дел» — форма с `op`, квестом и своим `intent_id`. */
-$act = static function (string $op, int $id, string $text, string $class) use ($viewUrl): string {
+/**
+ * Мутация «Дел» — форма с `op`, квестом, доп. полями (`fp` подтверждения ветки) и своим `intent_id`.
+ *
+ * @param array<string, string> $extra
+ */
+$act = static function (string $op, int $id, string $text, string $class, array $extra = []) use ($viewUrl): string {
+    $fields = '';
+    foreach ($extra as $name => $value) {
+        $fields .= '<input type="hidden" name="' . esc($name, 'attr') . '" value="' . esc($value, 'attr') . '">';
+    }
+
     return '<form action="' . esc($viewUrl, 'attr') . '" method="post">' . csrf_field()
         . '<input type="hidden" name="view" value="tasks"><input type="hidden" name="op" value="' . esc($op, 'attr') . '">'
-        . '<input type="hidden" name="id" value="' . $id . '">'
+        . '<input type="hidden" name="id" value="' . $id . '">' . $fields
         . '<input type="hidden" name="intent_id" value="' . bin2hex(random_bytes(16)) . '">'
         . '<button class="' . esc($class, 'attr') . '" type="submit">' . esc($text) . '</button></form>';
 };
@@ -71,7 +84,12 @@ $reward = static fn (array $q): string => $int($q['reward'] ?? 0) > 0
     ? $int($q['reward']) . ($str($q['reward_type_ru'] ?? '') !== '' ? ' · ' . $str($q['reward_type_ru']) : '')
     : '';
 
-$crumb = $card !== null ? '📜 ' . $str($card['title_ru'] ?? '', 'Квест') : ($sections[$section] ?? '');
+$branchOpt = is_array($branchPv['option'] ?? null) ? $branchPv['option'] : [];
+$crumb     = match (true) {
+    $card !== null                              => '📜 ' . $str($card['title_ru'] ?? '', 'Квест'),
+    $section === 'branch' && $branchPv !== null => '🔀 ' . $str($branchOpt['label'] ?? '', 'Развилка'),
+    default                                     => $sections[$section] ?? '',
+};
 ?>
 <div class="play-shell is-native">
     <div class="play-screen">
@@ -206,6 +224,34 @@ $crumb = $card !== null ? '📜 ' . $str($card['title_ru'] ?? '', 'Квест') 
                     <?php endif ?>
                 </section>
 
+            <?php elseif ($section === 'branch' && $branchPv !== null): ?>
+                <?php
+                $bid     = $int($branchOpt['quest_id'] ?? 0);
+                $bLabel  = $str($branchOpt['label'] ?? '', $str($branchOpt['title_ru'] ?? ''));
+                $bLocked = ($branchOpt['locked'] ?? false) === true;
+                $bMin    = $int($branchOpt['min_level'] ?? 0);
+                $closes  = array_values(array_filter(is_array($branchPv['closes'] ?? null) ? $branchPv['closes'] : [], 'is_string'));
+                ?>
+                <section class="play-craft-card" data-tasks-branch-preview="<?= $bid ?>" aria-labelledby="play-tasks-branch-title">
+                    <h3 class="play-craft-card-title" id="play-tasks-branch-title">🔀 Развилка после «<?= esc($str($branchPv['branch_point_ru'] ?? '', 'развилки')) ?>»</h3>
+                    <dl class="play-craft-facts">
+                        <div><dt>🔀 Путь</dt><dd><?= esc($bLabel) ?></dd></div>
+                    </dl>
+                    <?php if ($str($branchOpt['description'] ?? '') !== ''): ?>
+                        <p class="play-base-effect"><?= esc($str($branchOpt['description'])) ?></p>
+                    <?php endif ?>
+                    <?php if ($bLocked): ?>
+                        <?= $lock('branch', \App\Services\Quest\QuestListService::branchLockText($bLabel, $bMin), \App\Services\Quest\QuestChainService::branchRefusalText('level_locked', $bMin), 'поднимай уровень персонажа — путь откроется сам, развилка подождёт в «📜 Доступные»') ?>
+                    <?php endif ?>
+                    <div class="play-native-note" data-tasks-branch-warning><?= esc(\App\Services\Quest\QuestListService::branchClosesText($closes)) ?></div>
+                    <div class="play-kb-grid">
+                        <?php if (! $bLocked): ?>
+                            <?= $act('quest_branch', $bid, '✅ Выбрать навсегда', 'play-kb-btn is-primary', ['fp' => $str($branchOpt['fingerprint'] ?? '')]) ?>
+                        <?php endif ?>
+                        <?= $go('available', null, '◀️ Назад', 'play-kb-btn') ?>
+                    </div>
+                </section>
+
             <?php elseif ($section === 'active' || $section === 'completed'): ?>
                 <?php $quests = $list($section); ?>
                 <section class="play-native-section" aria-label="<?= esc($sections[$section], 'attr') ?>">
@@ -228,13 +274,24 @@ $crumb = $card !== null ? '📜 ' . $str($card['title_ru'] ?? '', 'Квест') 
                 <?php $avail = $list('available'); $open = array_filter($avail, static fn (mixed $q): bool => is_array($q) && ($q['locked'] ?? false) !== true); ?>
                 <?php foreach ($list('branches') as $branch): ?>
                     <?php if (! is_array($branch)) { continue; } ?>
+                    <?php $opts = array_values(array_filter(is_array($branch['options'] ?? null) ? $branch['options'] : [], 'is_array')); ?>
                     <section class="play-native-section is-warning" data-tasks-branches aria-label="Развилка">
                         <h3 class="play-native-subtitle">🔀 Развилка после «<?= esc($str($branch['branch_point_ru'] ?? '')) ?>»</h3>
-                        <p class="play-native-hint">Выбери один путь — остальные закроются навсегда.</p>
+                        <p class="play-native-hint">Выбери один путь — остальные закроются навсегда. <?= esc(\App\Services\Quest\QuestListService::BRANCH_PICK_HINT) ?></p>
+                        <ul class="play-craft-jobs" aria-label="Пути развилки">
+                            <?php foreach ($opts as $opt): ?>
+                                <?php $oLabel = $str($opt['label'] ?? '', $str($opt['title_ru'] ?? '')); $oLocked = ($opt['locked'] ?? false) === true; ?>
+                                <li class="play-craft-job <?= $oLocked ? 'is-queued' : 'is-active' ?>">
+                                    <span class="play-craft-job-name"><?= esc($oLocked ? \App\Services\Quest\QuestListService::branchLockText($oLabel, $int($opt['min_level'] ?? 0)) : $oLabel) ?></span>
+                                    <?php if ($str($opt['description'] ?? '') !== ''): ?>
+                                        <span class="play-craft-job-meta"><?= esc($str($opt['description'])) ?></span>
+                                    <?php endif ?>
+                                </li>
+                            <?php endforeach ?>
+                        </ul>
                         <div class="play-kb-grid">
-                            <?php foreach (is_array($branch['options'] ?? null) ? $branch['options'] : [] as $opt): ?>
-                                <?php if (! is_array($opt)) { continue; } ?>
-                                <?= $act('quest_branch', $int($opt['quest_id'] ?? 0), '🔀 ' . $str($opt['label'] ?? '', $str($opt['title_ru'] ?? '')), 'play-kb-btn') ?>
+                            <?php foreach ($opts as $opt): ?>
+                                <?= $go('branch', $int($opt['quest_id'] ?? 0), (($opt['locked'] ?? false) === true ? '🔒 ' : '') . $str($opt['label'] ?? '', $str($opt['title_ru'] ?? '')), 'play-kb-btn') ?>
                             <?php endforeach ?>
                         </div>
                     </section>
