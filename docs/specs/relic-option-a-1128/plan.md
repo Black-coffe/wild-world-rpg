@@ -1,4 +1,5 @@
 # Relics option A: honest texts + yield lever (plan)
+**Shipped:** 2026-11-28, ba8065da
 **Brief:** [brief.md](brief.md) · **Branch:** `vulyk/relic-option-a-1128` · **Approved:** «Approve (Recommended)», 2026-11-28
 
 ## Goal
