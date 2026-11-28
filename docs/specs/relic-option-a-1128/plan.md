@@ -114,7 +114,7 @@ them a once-in-a-lifetime or event-only find. This plan does three things:
   - test first: after `up()`, each old phrase is gone and the new one is present; a second `up()` changes nothing;
     `down()` restores the old texts. These fail today because the migration does not exist.
   - check: the new migration test + `php -l` of the migration
-- [ ] S3 Canon and decisions - asks: 4, 6
+- [x] S3 Canon and decisions - asks: 4, 6
   - files:
     - `GAME_DESCRIPTION.md` (~556-557): add «добываются в глубоких пещерах с 55/75/100 уровня, рычаг добычи в админке»;
     - `C:/Projects/mmorpg-vault/lore/craft/Редкие-ресурсы.md`: relics and the S10 four are gatherable; the event only adds extra;
