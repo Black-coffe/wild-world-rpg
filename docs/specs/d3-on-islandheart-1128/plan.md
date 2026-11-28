@@ -1,5 +1,5 @@
 # D3-ON #2: turn on «Сердце острова» (W13) (plan)
-**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/d3-on-islandheart-1128` · **Approved:** no
+**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/d3-on-islandheart-1128` · **Approved:** «Approve (Recommended)», 2026-11-28
 
 ## Goal
 «Сердце острова» is built but off (`max_spawns`=0). Before switching it on, this plan fixes four gaps:
