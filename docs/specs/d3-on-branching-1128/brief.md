@@ -25,3 +25,5 @@ Source: `docs/specs/d3-flags-1127/report.md` row 1 — `quests.branching_enabled
 6. The flag is switched on on prod through the admin panel only after a green preprod Tier-3 in both clients;
    preprod gets the same switch first (parity).
 7. An announcement to players about forks is prepared for the owner to approve before it is sent.
+
+- 2026-11-28, rollout: «Merge, Tier-3 in Telegram Web (Recommended)»; prod flag: «Me, via chrome-devtools (Recommended)».
