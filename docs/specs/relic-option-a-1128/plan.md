@@ -97,7 +97,13 @@ them a once-in-a-lifetime or event-only find. This plan does three things:
     - stochastic rounding: amount 0.4 over many seeded runs averages ≈0.4 (not 0); at 1.0 no randomness is added.
     These fail today because there is no helper and no key.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Player/Gather/GatherFormulaServiceTest.php tests/database/RobotGatheringRelativeAwardTest.php tests/database/GatherFloorInterruptTest.php tests/database/BiomeGatherProfileServiceTest.php tests/database/GatherCreditUpsertTest.php` + phpstan + `php -l` of the migration
-- [ ] S2 Honest relic texts in game and on the site - asks: 4, 5
+- [x] S2 Honest relic texts in game and on the site - asks: 4, 5
+  - outside: `tests/database/H6RenameRelicsMigrationTest.php` compares the post after H6 with the canon file of the
+    same slug; that file now carries S2's phrases, so the test reverts them through `RelicHonestTexts::EDITS` first.
+  - also fixed in the event post: «берегите их для серьёзного крафта» (relics have no craft use, the same false fact
+    as above) → «их скупает банк, а три разных закрывают коллекцию «Сокровища глубин»».
+  - migration `2027-01-05-100000_RelicHonestTexts.php` uses `tableExists($t, false)`: the cached table list leaked
+    into the H6 test in the same process.
   - files:
     - new migration `<date>_RelicHonestTexts.php` for `collections`, `titles` and `site_posts` (two slugs). It follows
       the H6 pattern: public const old→new maps, `str_replace`, idempotent, `down()` via `array_flip`, `tableExists`
@@ -119,7 +125,7 @@ them a once-in-a-lifetime or event-only find. This plan does three things:
   - check: `git -C C:/Projects/mmorpg-vault diff --stat` and `git diff --stat -- GAME_DESCRIPTION.md`
 
 ## Test command
-`vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Player/Gather/GatherFormulaServiceTest.php tests/database/RobotGatheringRelativeAwardTest.php tests/database/GatherFloorInterruptTest.php tests/database/BiomeGatherProfileServiceTest.php tests/database/GatherCreditUpsertTest.php tests/database/H6RenameRelicsMigrationTest.php tests/database/GatherRelicYieldTest.php`
+`vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Player/Gather/GatherFormulaServiceTest.php tests/database/RobotGatheringRelativeAwardTest.php tests/database/GatherFloorInterruptTest.php tests/database/BiomeGatherProfileServiceTest.php tests/database/GatherCreditUpsertTest.php tests/database/H6RenameRelicsMigrationTest.php tests/database/GatherRelicYieldTest.php tests/database/RelicHonestTextsMigrationTest.php`
 
 ## Descoped
 (none)
