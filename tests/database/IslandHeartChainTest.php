@@ -169,6 +169,15 @@ final class IslandHeartChainTest extends CIUnitTestCase
         $this->assertIsArray($object, 'Сердце должно стоять на клетке до поиска');
         $cell = Database::connect('tests')->table('map')->where('id', self::MAP_ID)->get()->getRowArray() ?? [];
 
+        $handler = $this->capturingHandler();
+        $handler->handle($object, $cell, $this->character($characterId));
+
+        return $handler->caption;
+    }
+
+    /** Handler, чья отправка оседает в `caption` (чат у персонажа есть). */
+    private function capturingHandler(): IslandHeartCapturingHandler
+    {
         $handler = new IslandHeartCapturingHandler();
         $p = new ReflectionProperty(StrategicLootHandler::class, 'telegramUserModel');
         $p->setAccessible(true);
@@ -178,9 +187,8 @@ final class IslandHeartChainTest extends CIUnitTestCase
                 return ['telegram_id' => 1];
             }
         });
-        $handler->handle($object, $cell, $this->character($characterId));
 
-        return $handler->caption;
+        return $handler;
     }
 
     /** @return array<string, mixed> */
@@ -398,6 +406,82 @@ final class IslandHeartChainTest extends CIUnitTestCase
         $this->assertTrue($fired, 'поиск обращался к quest_steps');
         $this->assertSame($reward, $this->gold(520) + $otherPaid, 'золото корня — одна награда на двоих');
         $this->assertSame(1, (int) ($this->step(520, 'StrategicCaptureIslandHeart')['is_completed'] ?? 0));
+    }
+
+    // ── ревью, раунд 2: одна строка — одна находка; повторный находчик ───
+
+    /**
+     * Двойной тап / два игрока в одно мгновение: оба держат один и тот же снимок активной строки
+     * (как его отдал {@see StrategicObjectService::activeStrategicOnCell()} до первой очистки).
+     * Лут и прибавка статов — одна, второй получает «уже обыскан».
+     */
+    public function testTwoSearchesOfOneActiveHeartRowAwardTheLootOnce(): void
+    {
+        $object = (new StrategicObjectService())->activeStrategicOnCell(self::CELL);
+        $this->assertIsArray($object);
+        $db = Database::connect('tests');
+
+        $first  = $this->capturingHandler();
+        $second = $this->capturingHandler();
+        $first->handle($object, [], $this->character(520));
+        $second->handle($object, [], $this->character(530));
+
+        $this->assertSame(1, $db->table('character_resources')->whereIn('id_characters', [520, 530])->countAllResults(), 'лут — одна выдача на строку');
+        $this->assertSame(0.0, (float) $this->character(530)['experience'], 'второй тап статы не прибавил');
+        $this->assertSame(0, $this->gold(530), 'второй тап золота не получил');
+        $this->assertNull($this->step(530, 'StrategicCaptureIslandHeart'), 'второй тап цепочку не начал');
+        $this->assertStringContainsString('уже обыскали', $second->caption, 'второму — причина, не молчание');
+        $this->assertSame('cleared', $this->heartStatus());
+    }
+
+    /**
+     * Повторный находчик (корень цепочки уже завершён) не лутает новое Сердце и не уводит его на 48 ч:
+     * строка остаётся `active`, ответ — причина и путь к своей цепочке.
+     */
+    public function testASecondSearchByACharacterWhoCompletedTheRootLeavesTheHeartActive(): void
+    {
+        $db = Database::connect('tests');
+        $db->table('quest_steps')->insert([
+            'quest_id' => $this->questId('StrategicCaptureIslandHeart'), 'character_id' => 520, 'step_order' => 1,
+            'description' => 'Сердце острова', 'is_completed' => 1,
+        ]);
+
+        $caption = $this->searchByButton(520);
+
+        $this->assertSame('active', $this->heartStatus(), 'Сердце осталось тем, кто ещё не нашёл');
+        $this->assertSame(0, $db->table('character_resources')->where('id_characters', 520)->countAllResults(), 'лута нет');
+        $this->assertSame(0.0, (float) $this->character(520)['experience'], 'статы не тронуты');
+        $this->assertSame(0, $this->gold(520));
+        $this->assertStringContainsString('Ты уже открыл', $caption);
+        $this->assertStringContainsString('📜 Квесты и задания', $caption, 'путь к своей цепочке');
+    }
+
+    public function testTheMoveScreenShowsTheRepeatFinderThatTheHeartIsAlreadyTheirs(): void
+    {
+        Database::connect('tests')->table('quest_steps')->insert([
+            'quest_id' => $this->questId('StrategicCaptureIslandHeart'), 'character_id' => 520, 'step_order' => 1,
+            'description' => 'Сердце острова', 'is_completed' => 1,
+        ]);
+
+        $event = $this->moveScreenEvent(520);
+
+        $this->assertIsArray($event);
+        $this->assertSame('✅ Сердце острова (ты уже открыл)', $event['buttons'][0]['text']);
+        $this->assertSame('strategicSearch', $event['buttons'][0]['callback_data'], 'тап объясняет причину');
+    }
+
+    public function testAnOpenRootStepDoesNotCountAsAlreadyFound(): void
+    {
+        // Квест начат из «Доступных», но Сердце ещё не найдено — поиск открыт.
+        Database::connect('tests')->table('quest_steps')->insert([
+            'quest_id' => $this->questId('StrategicCaptureIslandHeart'), 'character_id' => 520, 'step_order' => 1,
+            'description' => 'Сердце острова', 'is_completed' => 0,
+        ]);
+
+        $this->searchByButton(520);
+
+        $this->assertSame($this->reward('StrategicCaptureIslandHeart'), $this->gold(520));
+        $this->assertSame('cleared', $this->heartStatus());
     }
 
     // ── ask 3: вся цепочка L20→30 и финал ────────────────────────────────

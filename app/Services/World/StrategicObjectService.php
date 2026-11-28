@@ -34,6 +34,15 @@ final class StrategicObjectService
     public const LEVEL_GATED = ['IslandHeart'];
 
     /**
+     * d3-on-islandheart-1128, ревью раунд 2 — объекты, которые персонаж находит один раз: после завершённого
+     * корневого шага `StrategicCapture<name_en>` поиск отказывает, строка остаётся `active` для тех, кто ещё не
+     * нашёл. Только «Сердце острова» (одно в мире, 48 ч); Бункер и остальные повторно лутаются, как раньше.
+     *
+     * @var list<string>
+     */
+    public const ONCE_PER_CHARACTER = ['IslandHeart'];
+
+    /**
      * Активный strategic-объект на клетке (cell_number) или null.
      *
      * @return array<string,mixed>|null
@@ -114,14 +123,47 @@ final class StrategicObjectService
     }
 
     /**
-     * Подпись кнопки объекта на экране шага: «🔍 Обыскать: <имя>» или, ниже порога,
-     * «🔒 <имя> (нужно: N уровень)» — порог виден до действия (`.claude/rules/player-text.md`).
+     * Ревью раунд 2 — единственный источник «уже нашёл»: его читают и поиск
+     * ({@see \App\TaskHandlers\Objects\StrategicLootHandler}), и кнопка экрана шага ({@see searchButtonLabel()}).
+     * Только для {@see ONCE_PER_CHARACTER}; открытый (не завершённый) корневой шаг — ещё не находка.
+     *
+     * @param array<string, mixed> $object строка объекта (нужен `name_en`)
+     */
+    public function alreadyFoundBy(array $object, int $characterId): bool
+    {
+        $nameEn = is_string($object['name_en'] ?? null) ? $object['name_en'] : '';
+        if ($characterId <= 0 || ! in_array($nameEn, self::ONCE_PER_CHARACTER, true)) {
+            return false;
+        }
+
+        $db     = Database::connect();
+        $result = $db->table('quests')->select('id')->where('title_en', 'StrategicCapture' . $nameEn)->get(1);
+        $quest  = $result instanceof BaseResult ? $result->getRowArray() : null;
+        $questId = is_array($quest) && is_numeric($quest['id'] ?? null) ? (int) $quest['id'] : 0;
+        if ($questId === 0) {
+            return false;
+        }
+
+        return $db->table('quest_steps')
+            ->where('quest_id', $questId)
+            ->where('character_id', $characterId)
+            ->where('is_completed', 1)
+            ->countAllResults() > 0;
+    }
+
+    /**
+     * Подпись кнопки объекта на экране шага: «🔍 Обыскать: <имя>»; повторному находчику —
+     * «✅ <имя> (ты уже открыл)»; ниже порога — «🔒 <имя> (нужно: N уровень)». Порог и отказ видны до
+     * действия (`.claude/rules/player-text.md`), тот же callback отвечает строкой причины.
      *
      * @param array<string, mixed> $object строка из {@see activeStrategicOnCell()}
      */
     public function searchButtonLabel(array $object, int $characterId): string
     {
         $name = is_string($object['name'] ?? null) && $object['name'] !== '' ? $object['name'] : 'Объект';
+        if ($this->alreadyFoundBy($object, $characterId)) {
+            return "✅ {$name} (ты уже открыл)";
+        }
         $lock = $this->levelLock($object, $characterId);
 
         return $lock === null

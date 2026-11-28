@@ -76,6 +76,14 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
             $character = $character->toArray();
         }
 
+        // d3-on-islandheart-1128, ревью раунд 2: повторный находчик «Сердца» не лутает его снова и не уводит
+        // единственный объект мира на 48 ч — строка остаётся `active` тем, кто ещё не нашёл.
+        $charIdForGate = is_numeric($character['id'] ?? null) ? (int) $character['id'] : 0;
+        if ((new StrategicObjectService())->alreadyFoundBy($object, $charIdForGate)) {
+            $this->sendAlreadyFoundMessage($object, $character);
+            return;
+        }
+
         // d3-on-islandheart-1128 S1: гейт уровня до любого лута — объект не трогаем, он остаётся тем, кто дорос.
         $lock = $this->levelLock($object, $character);
         if ($lock !== null) {
@@ -98,6 +106,15 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
             }
         }
 
+        // d3-on-islandheart-1128, ревью раунд 2: строку объекта забирает ровно один поиск — условный
+        // перевод `active` → `cleared` ДО лута и статов. Двойной тап или два игрока в одно мгновение с одним
+        // снимком строки: второй получает 0 строк и «уже обыскали». Для всех стратегических объектов: оба входа
+        // (кнопка и поход) отдают только `active`-строки, так что меняется лишь исход проигравшего гонку.
+        if (! $this->claimObjectRow($object)) {
+            $this->sendAlreadySearchedMessage($object, $character);
+            return;
+        }
+
         // XP bump за стратегічну знахідку (більше ніж warehouse — strategic value).
         // Fix 2026-07-13 (клас lost-update): атомарний relative-UPDATE від свіжих
         // значень (CharacterStatsService), а не від снапшота задачі.
@@ -112,15 +129,6 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
         $contents = json_decode($object['contents'] ?? '[]', true) ?: [];
         $foundItems = $this->awardContents($character, $contents[0] ?? [], $object);
 
-        // Mark cleared.
-        $biomeMapRow = $this->biomeWorldObjectMapModel
-            ->where('world_object_id', $object['world_object_id'] ?? $object['id'])
-            ->where('map_id', $object['map_id'] ?? 0)
-            ->first();
-        if ($biomeMapRow && isset($biomeMapRow['id'])) {
-            $this->biomeWorldObjectMapModel->updateStatus((int) $biomeMapRow['id'], 'cleared');
-        }
-
         // v0.51.112 endgame hook: strategic discovery → faction score.
         if (isset($object['name_en']) && is_string($object['name_en'])) {
             $this->endgameService->recordStrategicObjectDiscovery($object['name_en']);
@@ -131,6 +139,41 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
 
         // Rich announcement.
         $this->sendDiscoveryMessage($object, $character, $foundItems);
+    }
+
+    /**
+     * Ревью раунд 2 — забрать активную строку `biome_world_object_map` этого объекта на этой клетке:
+     * `active` → `cleared` условным UPDATE ({@see ConditionalWriteService::transitionIfCurrent()}), затем
+     * `updated_at` — от него генератор отсчитывает 48 ч «Сердца» (S2). false — строку уже забрал другой поиск
+     * (или её нет): ни лута, ни статов, ни цепочки.
+     *
+     * @param array<string, mixed> $object
+     */
+    private function claimObjectRow(array $object): bool
+    {
+        $rawWorldObjectId = $object['world_object_id'] ?? $object['id'] ?? null;
+        $worldObjectId    = is_numeric($rawWorldObjectId) ? (int) $rawWorldObjectId : 0;
+        $mapId            = is_numeric($object['map_id'] ?? null) ? (int) $object['map_id'] : 0;
+
+        $row = $this->biomeWorldObjectMapModel
+            ->where('world_object_id', $worldObjectId)
+            ->where('map_id', $mapId)
+            ->where('status', 'active')
+            ->orderBy('id', 'ASC')
+            ->first();
+        $rowId = is_array($row) && is_numeric($row['id'] ?? null) ? (int) $row['id'] : 0;
+        if ($rowId === 0) {
+            return false;
+        }
+
+        $outcome = (new ConditionalWriteService())->transitionIfCurrent('biome_world_object_map', $rowId, 'status', 'active', 'cleared');
+        if ($outcome !== WriteOutcome::Applied) {
+            return false;
+        }
+
+        Database::connect()->table('biome_world_object_map')->where('id', $rowId)->update(['updated_at' => date('Y-m-d H:i:s')]);
+
+        return true;
     }
 
     /**
@@ -433,6 +476,72 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
             base_url('uploads/telegram/objects/' . strtolower($nameEn) . '.jpg'),
             $msg,
             ['parse_mode' => 'Markdown', 'reply_markup' => json_encode($keyboard)]
+        );
+    }
+
+    /**
+     * Ревью раунд 2 — проигравший гонку за одну строку: причина и что делать (`.claude/rules/player-text.md`),
+     * caption самодостаточен без фото (media-off).
+     *
+     * @param array<string, mixed> $object
+     * @param array<string, mixed> $character
+     */
+    private function sendAlreadySearchedMessage(array $object, array $character): void
+    {
+        $name = is_string($object['name'] ?? null) && $object['name'] !== '' ? $object['name'] : 'Стратегический объект';
+
+        $msg  = "🏛 *{$name}* уже обыскали — кто-то успел раньше тебя.\n\n";
+        $msg .= 'Новый объект появится в мире позже — ищи его на карте.';
+
+        $this->sendRefusal($object, $character, $msg, [
+            [['text' => '🧑‍🌾 Действия 🛠️', 'callback_data' => 'characterActions']],
+        ], 'already searched');
+    }
+
+    /**
+     * Ревью раунд 2 — повторный находчик «Сердца»: причина и путь к своей цепочке.
+     *
+     * @param array<string, mixed> $object
+     * @param array<string, mixed> $character
+     */
+    private function sendAlreadyFoundMessage(array $object, array $character): void
+    {
+        $name = is_string($object['name'] ?? null) && $object['name'] !== '' ? $object['name'] : 'Стратегический объект';
+
+        $msg  = "🌋 Ты уже открыл *{$name}* — оставь его тем, кто ещё не нашёл.\n\n";
+        $msg .= 'Твоя цепочка идёт дальше: кнопка «📜 Квесты и задания» ниже.';
+
+        $this->sendRefusal($object, $character, $msg, [
+            [
+                ['text' => '📜 Квесты и задания', 'callback_data' => 'questAndTask'],
+                ['text' => '🧑‍🌾 Действия 🛠️', 'callback_data' => 'characterActions'],
+            ],
+        ], 'already found');
+    }
+
+    /**
+     * @param array<string, mixed> $object
+     * @param array<string, mixed> $character
+     * @param list<list<array{text: string, callback_data: string}>> $rows
+     */
+    private function sendRefusal(array $object, array $character, string $msg, array $rows, string $why): void
+    {
+        $tgUserId = is_numeric($character['telegram_user_id'] ?? null) ? (int) $character['telegram_user_id'] : 0;
+        $tg       = $tgUserId > 0 ? $this->telegramUserModel->find($tgUserId) : null;
+        $chatId   = is_array($tg) && is_numeric($tg['telegram_id'] ?? null) ? (int) $tg['telegram_id'] : 0;
+        if ($chatId === 0) {
+            $charId = is_numeric($character['id'] ?? null) ? (int) $character['id'] : 0;
+            log_message('error', "StrategicLootHandler: no telegram_id for character_id={$charId} ({$why}).");
+            return;
+        }
+
+        $nameEn = is_string($object['name_en'] ?? null) ? $object['name_en'] : 'strategic';
+
+        $this->safeSendPhoto(
+            $chatId,
+            base_url('uploads/telegram/objects/' . strtolower($nameEn) . '.jpg'),
+            $msg,
+            ['parse_mode' => 'Markdown', 'reply_markup' => json_encode(['inline_keyboard' => $rows])]
         );
     }
 
