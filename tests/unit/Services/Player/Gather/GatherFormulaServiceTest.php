@@ -2,6 +2,8 @@
 
 namespace Tests\Unit\Services\Player\Gather;
 
+use App\Models\GameSettingsModel;
+use App\Services\GameSettings\GameSettingsService;
 use App\Services\Player\Gather\GatherFormulaService;
 use CodeIgniter\Test\CIUnitTestCase;
 
@@ -205,5 +207,89 @@ final class GatherFormulaServiceTest extends CIUnitTestCase
             '2026-05-04 10:00:00',
             '2026-05-04 10:00:00'
         ));
+    }
+
+    // ---- relic-option-a-1128 S1: рычаг добычи реликвий (gather.relic_yield_multiplier) ----
+
+    /** Сервис формул с ключом реликвий; null — ключа нет в game_settings. */
+    private function withRelicKey(?float $value): GatherFormulaService
+    {
+        // Кэш GameSettings (60 с) переживает смену модели внутри одного теста.
+        service('cache')->clean();
+        $model = new class ($value) extends GameSettingsModel {
+            public function __construct(private ?float $value)
+            {
+            }
+
+            public function findByKey(string $key): ?array
+            {
+                if ($key !== GatherFormulaService::RELIC_YIELD_KEY || $this->value === null) {
+                    return null;
+                }
+
+                return ['setting_key' => $key, 'value_type' => 'float', 'value_float' => $this->value];
+            }
+        };
+
+        return new GatherFormulaService(new GameSettingsService($model));
+    }
+
+    protected function tearDown(): void
+    {
+        service('cache')->clean();
+        parent::tearDown();
+    }
+
+    public function testRelicMultiplierIsTheKeyForRelicsAndOneForOtherResources(): void
+    {
+        $svc = $this->withRelicKey(0.25);
+        foreach ([69, 70, 71] as $relicId) {
+            $this->assertSame(0.25, $svc->relicYieldMultiplier($relicId), "relic {$relicId} ignores gather.relic_yield_multiplier");
+        }
+        foreach ([1, 61, 68, 72, 74, 75] as $otherId) {
+            $this->assertSame(1.0, $svc->relicYieldMultiplier($otherId), "resource {$otherId} is not a relic");
+        }
+    }
+
+    public function testRelicMultiplierWithoutKeyIsOne(): void
+    {
+        $this->assertSame(1.0, $this->withRelicKey(null)->relicYieldMultiplier(69));
+    }
+
+    public function testRelicBelowOneScalesTheAmountBeforeRounding(): void
+    {
+        $svc = $this->withRelicKey(0.5);
+        $this->assertSame(6, $svc->roundGatherAmount(69, 12.0), 'relic amount at 0.5 is not halved');
+        $this->assertSame(12, $svc->roundGatherAmount(1, 12.0), 'non-relic changed by the relic key');
+        $this->assertSame(0, $svc->roundGatherAmount(1, 0.4), 'non-relic keeps plain round()');
+    }
+
+    public function testStochasticRoundingKeepsTheExpectedRelicYield(): void
+    {
+        $svc  = $this->withRelicKey(0.5);
+        $runs = 20000;
+        $sum  = 0;
+        mt_srand(20261128);
+        for ($i = 0; $i < $runs; $i++) {
+            $got = $svc->roundGatherAmount(70, 0.8); // 0.8 × 0.5 = 0.4
+            $this->assertContains($got, [0, 1]);
+            $sum += $got;
+        }
+        // σ среднего = √(0.4·0.6/20000) ≈ 0.0035; окно ±0.02 — больше 5σ.
+        $this->assertEqualsWithDelta(0.4, $sum / $runs, 0.02, 'scaled relic amount 0.4 does not average 0.4 (rounding biases the yield)');
+    }
+
+    public function testAtOneTheRoundingIsPlainAndAddsNoRandomness(): void
+    {
+        foreach ([1.0, null] as $value) {
+            $svc = $this->withRelicKey($value);
+            mt_srand(77);
+            $this->assertSame(0, $svc->roundGatherAmount(69, 0.4));
+            $this->assertSame(3, $svc->roundGatherAmount(69, 2.5));
+            $this->assertSame(12, $svc->roundGatherAmount(71, 11.6));
+            $afterHelper = mt_rand();
+            mt_srand(77);
+            $this->assertSame(mt_rand(), $afterHelper, 'helper drew from the RNG at multiplier 1.0');
+        }
     }
 }

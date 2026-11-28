@@ -77,7 +77,13 @@ them a once-in-a-lifetime or event-only find. This plan does three things:
   deploys to prod. Each step happens only on the owner's word.
 
 ## Stories
-- [ ] S1 Relic yield lever for character and robot gathering - asks: 1, 2, 3, 7
+- [x] S1 Relic yield lever for character and robot gathering - asks: 1, 2, 3, 7
+  - paths audit: the lever sits in character gather (`calculateFoundResources`, also the interrupted gather via
+    `rollLoot`) and robot gathering. `MarchingTaskHandler` and `CompleteRobotExplorationHandler` credit no resources;
+    `StrategicLootHandler` and `ToolkitHandler` credit by `resources.name_en`, which is NULL for 69/70/71, and are not
+    gather; `CancelGatherAction` credits nothing. The event and boss loot stay outside. Full list in the vault note
+    `tech-writing/services/GatherFormulaService.md`.
+  - outside: vault `tech-writing/services/index.md` (the index line of `GatherFormulaService` now links its new note).
   - files: `app/Config/` (relic id list), `app/Services/Player/Gather/GatherFormulaService.php` (helper),
     `app/TaskHandlers/GatherTaskHandler.php`, `app/TaskHandlers/CompleteRobotGatheringHandler.php`, new seed migration
     `app/Database/Migrations/<date>_SeedRelicYieldMultiplier.php`, tests `tests/unit/Services/Player/Gather/GatherFormulaServiceTest.php`,

@@ -62,12 +62,18 @@ final class RobotGatheringRelativeAwardTest extends CIUnitTestCase
     private const RAW_TABLES = [
         'resources'           => 'id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, name VARCHAR(64) NULL, name_en VARCHAR(64) NULL, biome_id VARCHAR(64) NULL, rarity INT NULL, level_required INT NOT NULL, type VARCHAR(64) NULL, created_at DATETIME NULL, updated_at DATETIME NULL',
         'character_resources' => 'id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, id_characters INT UNSIGNED NOT NULL, id_resources INT UNSIGNED NOT NULL, quantity BIGINT UNSIGNED DEFAULT 0, custom_data TEXT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL',
+        // relic-option-a-1128 S1: ключ рычага реликвий (как `RobotServiceTest`); без строк — дефолты RobotService.
+        'game_settings'       => 'id INT AUTO_INCREMENT PRIMARY KEY, setting_key VARCHAR(191) NOT NULL, category VARCHAR(64) NULL, value_type VARCHAR(16) NULL, value_int INT NULL, value_float DECIMAL(15,5) NULL, value_bool TINYINT NULL, value_string TEXT NULL, hard_min VARCHAR(32) NULL, hard_max VARCHAR(32) NULL',
     ];
 
     private const TABLES = [
         'biomes', 'map', 'telegram_users', 'characters', 'action_log', 'resources', 'character_resources',
         'tasks', 'character_tasks', 'crafted_items', 'factions', 'claimed_cells', 'buildings', 'character_buildings',
+        'game_settings',
     ];
+
+    /** resources.id первой реликвии ({@see \Config\Relics::RESOURCE_IDS}). */
+    private const RELIC_ID = 69;
 
     private const BASE_CELL = 1000;
 
@@ -79,6 +85,7 @@ final class RobotGatheringRelativeAwardTest extends CIUnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        service('cache')->clean();
 
         $this->conn = Database::connect();
         $this->dropTables();
@@ -106,6 +113,7 @@ final class RobotGatheringRelativeAwardTest extends CIUnitTestCase
                 $this->listener = null;
             }
             $this->dropTables();
+            service('cache')->clean();
         } finally {
             parent::tearDown();
         }
@@ -199,6 +207,63 @@ final class RobotGatheringRelativeAwardTest extends CIUnitTestCase
         $this->assertCount(1, $this->resourceRows($charId, $relic), 'персонаж нужного уровня получает реликвию, как раньше');
     }
 
+    /**
+     * relic-option-a-1128 S1: `gather.relic_yield_multiplier` 0.25 — робот приносит ≈¼ реликвий (дробь ¼ округляется
+     * вероятностно: вниз или вверх), остальные ресурсы — ровно как при 1.0.
+     */
+    public function testRelicKeyBelowOneScalesRobotRelicsOnly(): void
+    {
+        [$baseCommon, $baseRelic] = $this->robotRunWithRelicKey(null);
+        $this->assertGreaterThanOrEqual(8, $baseRelic, 'предусловие: робот приносит заметное число реликвий');
+
+        [$common, $relic] = $this->robotRunWithRelicKey(0.25);
+
+        $this->assertSame($baseCommon, $common, 'relic key changed a non-relic resource');
+        $this->assertContains($relic, [intdiv($baseRelic, 4), (int) ceil($baseRelic / 4)], "robot relics at 0.25: {$relic} of {$baseRelic}");
+    }
+
+    /** При ключе 1.0 выдача робота та же, что без ключа (как сегодня). */
+    public function testRelicKeyAtOneKeepsRobotYieldAsToday(): void
+    {
+        $this->assertSame($this->robotRunWithRelicKey(null), $this->robotRunWithRelicKey(1.0));
+    }
+
+    /**
+     * Один прогон робота (персонаж 100 уровня, Мастерская 10, 4 часа, один биом) с ключом реликвий; null — без ключа.
+     *
+     * @return array{int,int} [камень, реликвия]
+     */
+    private function robotRunWithRelicKey(?float $value): array
+    {
+        $this->conn->query('SET FOREIGN_KEY_CHECKS = 0');
+        foreach (self::TABLES as $t) {
+            $this->conn->table($t)->truncate();
+        }
+        $this->conn->query('SET FOREIGN_KEY_CHECKS = 1');
+        if ($value !== null) {
+            $this->conn->table('game_settings')->insert([
+                'setting_key' => 'gather.relic_yield_multiplier', 'category' => 'resources', 'value_type' => 'float',
+                'value_float' => $value, 'hard_min' => '0.0', 'hard_max' => '2.0',
+            ]);
+        }
+        service('cache')->clean();
+
+        [$charId, $tgUid, $taskId] = $this->seedRobotWorld(100, 10);
+        $common = $this->addResource('Камень', 'Stone', 1, 1);
+        $relic  = $this->addResource('Реликвия', 'Relic', 1, 100, self::RELIC_ID);
+
+        mt_srand(424242);
+        (new RelativeAwardRobotGathering())->handle($this->makeTask($charId, $tgUid, $taskId));
+
+        $qty = function (int $resourceId) use ($charId): int {
+            $rows = $this->resourceRows($charId, $resourceId);
+
+            return $rows === [] ? 0 : (int) $rows[0]['quantity'];
+        };
+
+        return [$qty($common), $qty($relic)];
+    }
+
     /** @return array{int,int,int} [character id, telegram_users.id, tasks.id] — база с Мастерской уровня $workshopLevel. */
     private function seedRobotWorld(int $charLevel, int $workshopLevel): array
     {
@@ -243,9 +308,9 @@ final class RobotGatheringRelativeAwardTest extends CIUnitTestCase
         return [$charId, $tgUid, $taskId];
     }
 
-    private function addResource(string $name, string $nameEn, int $rarity, int $levelRequired): int
+    private function addResource(string $name, string $nameEn, int $rarity, int $levelRequired, ?int $id = null): int
     {
-        $this->conn->table('resources')->insert([
+        $this->conn->table('resources')->insert(($id === null ? [] : ['id' => $id]) + [
             'name' => $name, 'name_en' => $nameEn, 'biome_id' => '1', 'rarity' => $rarity, 'type' => 'mineral',
             'level_required' => $levelRequired,
         ]);
