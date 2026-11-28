@@ -10,6 +10,7 @@ use App\Models\BiomeWorldObjectMapModel;
 use App\Models\TelegramUserModel;
 use App\Models\WorldObjectModel;
 use App\Services\Quest\QuestChainService;
+use App\Services\World\MoveService;
 use App\Services\World\ObjectDiscoveryService;
 use App\Services\World\StrategicObjectService;
 use App\TaskHandlers\Objects\StrategicLootHandler;
@@ -18,6 +19,7 @@ use CodeIgniter\Events\Events;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\DatabaseTestTrait;
 use Config\Database;
+use ReflectionMethod;
 use ReflectionProperty;
 
 /**
@@ -240,6 +242,64 @@ final class IslandHeartChainTest extends CIUnitTestCase
     private function runObjectives(): void
     {
         (new QuestObjectiveHandler())->handle();
+    }
+
+    /**
+     * Событие strategic-объекта на экране шага — тот же метод, что собирает хвост клетки в {@see MoveService}.
+     *
+     * @return array{type: string, text: string, buttons: list<array{text: string, callback_data: string}>}|null
+     */
+    private function moveScreenEvent(int $characterId): ?array
+    {
+        $method = new ReflectionMethod(MoveService::class, 'strategicEvent');
+        $method->setAccessible(true);
+        $event = $method->invoke(new MoveService(), $characterId, self::CELL);
+        $this->assertTrue($event === null || is_array($event));
+
+        return $event;
+    }
+
+    // ── ask 2: порог виден на экране шага до действия ────────────────────
+
+    public function testTheMoveScreenShowsALockButtonWithTheLevelToAnUnderLevelCharacter(): void
+    {
+        $event = $this->moveScreenEvent(505);
+
+        $this->assertIsArray($event, 'объект на клетке виден и ниже порога (вход не прячется)');
+        $this->assertSame('🔒 Сердце острова (нужно: 20 уровень)', $event['buttons'][0]['text']);
+        $this->assertSame('strategicSearch', $event['buttons'][0]['callback_data'], 'тап объясняет причину строкой отказа');
+    }
+
+    public function testTheMoveScreenShowsTheSearchButtonFromTheThreshold(): void
+    {
+        $event = $this->moveScreenEvent(520);
+
+        $this->assertIsArray($event);
+        $this->assertSame('🔍 Обыскать: Сердце острова', $event['buttons'][0]['text']);
+    }
+
+    public function testTheMoveScreenLockReadsTheSameRootQuestMinLevelAsTheSearch(): void
+    {
+        Database::connect('tests')->table('quests')->where('title_en', 'StrategicCaptureIslandHeart')->update(['min_level' => 3]);
+
+        $event = $this->moveScreenEvent(505);
+
+        $this->assertIsArray($event);
+        $this->assertSame('🔍 Обыскать: Сердце острова', $event['buttons'][0]['text'], 'экран и проверка — один порог');
+    }
+
+    /** S2 (ask 2a): срок возврата считается от `updated_at`, значит очистка обязана его записать. */
+    public function testSearchingTheHeartStampsTheClearTime(): void
+    {
+        Database::connect('tests')->table('biome_world_object_map')->where('map_id', self::MAP_ID)
+            ->update(['updated_at' => '2020-01-01 00:00:00']);
+
+        $this->searchByButton(520);
+
+        $row = Database::connect('tests')->table('biome_world_object_map')->where('map_id', self::MAP_ID)->get()->getRowArray();
+        $this->assertIsArray($row);
+        $this->assertSame('cleared', $row['status']);
+        $this->assertLessThan(120, abs(time() - (int) strtotime((string) $row['updated_at'])), 'updated_at = момент очистки');
     }
 
     // ── ask 2: гейт уровня ───────────────────────────────────────────────

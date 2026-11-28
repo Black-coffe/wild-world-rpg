@@ -50,6 +50,15 @@ class WorldObjectGeneratorHandler extends BaseTaskHandler
         'Bunker', 'Technopark', 'GhostCity', 'IslandFarm', 'IslandHeart',
     ];
 
+    /**
+     * d3-on-islandheart-1128 S2 — объекты, чья очищенная строка ждёт `world_objects.respawn_time` часов
+     * от `updated_at` (момент очистки, модель пишет его в `updateStatus`), а не удаляется каждый прогон.
+     * Только «Сердце острова» (решение владельца): оно одно в мире и редкое. Остальные — как раньше.
+     *
+     * @var list<string>
+     */
+    public const RESPAWN_HONOURED = ['IslandHeart'];
+
     protected $worldObjectModel;
     protected $biomeWorldObjectMapModel;
     protected $biomeModel;
@@ -79,8 +88,24 @@ class WorldObjectGeneratorHandler extends BaseTaskHandler
      */
     public function handle(array $task = []): void
     {
-        // 1) Удаляем все записи, где 'status'='cleared' (те, что игроки полностью лутанули)
-        $this->biomeWorldObjectMapModel->where('status', 'cleared')->delete();
+        // 1) Удаляем записи 'cleared' (те, что игроки полностью лутанули). Объекты из RESPAWN_HONOURED
+        //    ждут свой respawn_time: их очищенная строка живёт до срока и держит место в лимите.
+        $waiting = $this->respawnWaitObjects();
+        $cleared = (new BiomeWorldObjectMapModel())->where('status', 'cleared');
+        if ($waiting !== []) {
+            $cleared->whereNotIn('world_object_id', array_keys($waiting));
+        }
+        $cleared->delete();
+        foreach ($waiting as $worldObjectId => $hours) {
+            (new BiomeWorldObjectMapModel())
+                ->where('status', 'cleared')
+                ->where('world_object_id', $worldObjectId)
+                ->groupStart()
+                    ->where('updated_at IS NULL', null, false)
+                    ->orWhere('updated_at <=', date('Y-m-d H:i:s', time() - $hours * 3600))
+                ->groupEnd()
+                ->delete();
+        }
 
         // 2) Берём все типы объектов (world_objects) со status='active'
         $activeObjects = $this->worldObjectModel
@@ -92,11 +117,8 @@ class WorldObjectGeneratorHandler extends BaseTaskHandler
             $objectId = $object['id'];
             $maxCount = $this->effectiveMaxCount($object);
 
-            // Сколько уже стоит на карте (biome_world_object_map.status='active')
-            $generatedCount = $this->biomeWorldObjectMapModel
-                ->where('world_object_id',  $objectId)
-                ->where('status', 'active')
-                ->countAllResults();
+            // Сколько уже стоит на карте (active; у RESPAWN_HONOURED — ещё и cleared, ждущие срока)
+            $generatedCount = $this->occupiedCount($object);
 
             // Нужно ли добросить?
             if ($generatedCount < $maxCount) {
@@ -106,15 +128,58 @@ class WorldObjectGeneratorHandler extends BaseTaskHandler
     }
 
     /**
+     * Активные объекты из {@see RESPAWN_HONOURED} с `respawn_time` > 0: id → часы.
+     *
+     * @return array<int, int>
+     */
+    private function respawnWaitObjects(): array
+    {
+        $rows = (new WorldObjectModel())
+            ->whereIn('name_en', self::RESPAWN_HONOURED)
+            ->findAll();
+
+        $waiting = [];
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $id    = is_numeric($row['id'] ?? null) ? (int) $row['id'] : 0;
+            $hours = is_numeric($row['respawn_time'] ?? null) ? (int) $row['respawn_time'] : 0;
+            if ($id > 0 && $hours > 0) {
+                $waiting[$id] = $hours;
+            }
+        }
+
+        return $waiting;
+    }
+
+    /**
+     * Сколько мест лимита занято: active-строки, а у {@see RESPAWN_HONOURED} — ещё и cleared (ждут срока;
+     * просроченные к этому моменту уже удалены в {@see handle()}).
+     *
+     * @param array<string, mixed> $object
+     */
+    protected function occupiedCount(array $object): int
+    {
+        $nameEn   = is_string($object['name_en'] ?? null) ? $object['name_en'] : '';
+        $statuses = in_array($nameEn, self::RESPAWN_HONOURED, true) ? ['active', 'cleared'] : ['active'];
+
+        // countAllResults() отдаёт строку только в testMode билдера (скомпилированный SQL) — тогда счёта нет.
+        $count = (new BiomeWorldObjectMapModel())
+            ->where('world_object_id', $object['id'] ?? 0)
+            ->whereIn('status', $statuses)
+            ->countAllResults();
+
+        return is_int($count) ? $count : 0;
+    }
+
+    /**
      * Выбираем логику генерации по $object['name_en'].
      */
     protected function generateObjectByType($object)
     {
         // Сколько ещё нужно добавить
-        $currentCount   = $this->biomeWorldObjectMapModel
-            ->where('world_object_id', $object['id'])
-            ->where('status', 'active')
-            ->countAllResults();
+        $currentCount   = $this->occupiedCount($object);
         $addNewRowCount = $this->effectiveMaxCount($object) - $currentCount;
         if ($addNewRowCount <= 0) {
             return;

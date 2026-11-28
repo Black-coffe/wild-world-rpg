@@ -88,13 +88,22 @@ both forks and the Heart. Switch-on: `max_spawns`=1, preprod first with Tier-3 i
     - confirming the finale twice with the same fingerprint pays the finale once.
     These fail today because there is no gate and the payout comes before the insert check.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/IslandHeartChainTest.php tests/database/QuestChainServiceTest.php tests/database/StrategicLootHandlerEntityContractTest.php` + phpstan
-- [ ] S2 Heart respawns after 48 h - asks: 2a
+- [x] S2 Heart respawns after 48 h - asks: 2a
   - files: `app/TaskHandlers/Other/WorldObjectGeneratorHandler.php`, test, vault tech-writing note for the generator,
     a ROADMAP defect line for the other objects' 1-minute respawn
   - test first: with `max_spawns`=1, a cleared Heart younger than `respawn_time` is neither deleted nor replaced; after
     `respawn_time` it is replaced by one new Heart; a cleared Bunker is still replaced on the next run (unchanged).
     This fails today because cleared rows are deleted every run.
   - check: the new test + `tests/unit/Endgame/StrategicObjectWiringTest.php` + phpstan
+  - added by dispatch (ask 2 «a lower player sees a lock with the reason», `.claude/rules/player-text.md` «Порог виден
+    на экране до действия»): the move-screen button «🔍 Обыскать: Сердце острова» shows «🔒 Сердце острова (нужно: 20
+    уровень)» below the root quest's `min_level`, same callback (the tap answers the lock line). One source: S1's gate
+    moved to `StrategicObjectService::levelLock()`, read by `StrategicLootHandler` and the button. Tested in
+    `IslandHeartChainTest` (lock / open / threshold from the quest row), plus a check that the search stamps
+    `updated_at`. Files outside the S2 list: `app/Services/World/StrategicObjectService.php`,
+    `app/Services/World/MoveService.php` (`strategicEvent()`), `app/TaskHandlers/Objects/StrategicLootHandler.php`
+    (delegates to the shared helper), `tests/database/IslandHeartChainTest.php`; vault notes for those three.
+    New test file for the generator: `tests/database/IslandHeartRespawnTest.php`.
 - [ ] S3 Rewards 22,500 and honest admin texts - asks: 1, 4
   - files: new migration `<date>_IslandHeartRewardsAndTexts.php` (prefix later than 2027-01-07-100000), test; grep of
     `app/`, quest descriptions in seeds, `GAME_DESCRIPTION.md`, vault lore for the old amounts (5 000 / 8 000 / 12 000 /

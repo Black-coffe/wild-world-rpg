@@ -17,7 +17,7 @@ use App\Services\Db\ConditionalWriteService;
 use App\Services\Db\WriteOutcome;
 use App\Services\Endgame\EndgameProgressionService;
 use App\Services\Inventory\WeaponGrantService;
-use CodeIgniter\Database\BaseResult;
+use App\Services\World\StrategicObjectService;
 use Config\Database;
 
 /**
@@ -42,13 +42,6 @@ use Config\Database;
 )]
 class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInterface
 {
-    /**
-     * d3-on-islandheart-1128 S1 — объекты, поиск которых закрыт ниже `min_level` их корневого квеста
-     * `StrategicCapture<name_en>`. Только «Сердце острова»: оно одно в мире и уходит на 48 ч, поэтому
-     * низкоуровневый игрок не должен его сжечь. Остальные стратегические объекты — без гейта.
-     */
-    private const LEVEL_GATED = ['IslandHeart'];
-
     private TelegramUserModel $telegramUserModel;
     private CraftedItemsLogModel $craftedItemsLogModel;
     private CraftedItemsModel $craftedItemsModel;
@@ -390,7 +383,8 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
     }
 
     /**
-     * d3-on-islandheart-1128 S1 — порог из строки корневого квеста (`min_level`), уровень — свежий из БД.
+     * d3-on-islandheart-1128 S1 — порог поиска; один хелпер с кнопкой экрана шага (S2):
+     * {@see StrategicObjectService::levelLock()}.
      *
      * @param array<string, mixed> $object
      * @param array<string, mixed> $character
@@ -398,25 +392,10 @@ class StrategicLootHandler extends BaseObjectHandler implements ObjectHandlerInt
      */
     private function levelLock(array $object, array $character): ?array
     {
-        $nameEn = is_string($object['name_en'] ?? null) ? $object['name_en'] : '';
-        if (! in_array($nameEn, self::LEVEL_GATED, true)) {
-            return null;
-        }
-        $quest    = $this->questModel->where('title_en', 'StrategicCapture' . $nameEn)->first();
-        $minLevel = is_array($quest) && is_numeric($quest['min_level'] ?? null) ? (int) $quest['min_level'] : 0;
-        if ($minLevel <= 0) {
-            return null;
-        }
-
         $charId = is_numeric($character['id'] ?? null) ? (int) $character['id'] : 0;
         $level  = is_numeric($character['level'] ?? null) ? (int) $character['level'] : 0;
-        $result = Database::connect()->table('characters')->select('level')->where('id', $charId)->get();
-        $row    = $result instanceof BaseResult ? $result->getRowArray() : null;
-        if (is_array($row) && is_numeric($row['level'] ?? null)) {
-            $level = (int) $row['level'];
-        }
 
-        return $level < $minLevel ? ['min_level' => $minLevel, 'level' => $level] : null;
+        return (new StrategicObjectService())->levelLock($object, $charId, $level);
     }
 
     /**
