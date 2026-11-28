@@ -181,7 +181,7 @@ final class DeedsBotParityTest extends CIUnitTestCase
     #[PreserveGlobalState(false)]
     public function testTheFirstTapOpensAPreviewAndOnlyTheConfirmChooses(): void
     {
-        $fp = QuestChainService::branchFingerprint('g1', [7, 8], 7);
+        $fp = QuestChainService::branchFingerprint('g1', [7, 8], $this->questRow(7));
 
         $preview = $this->edited(QuestBranchChooseAction::class, 'questBranch_7');
         $this->assertSame(
@@ -217,7 +217,7 @@ final class DeedsBotParityTest extends CIUnitTestCase
         );
         $this->assertSame($this->keyboard([['◀️ Назад', 'availableQuests']]), $preview['reply_markup']);
 
-        $fp = QuestChainService::branchFingerprint('g1', [7, 8], 8);
+        $fp = QuestChainService::branchFingerprint('g1', [7, 8], $this->questRow(8));
         $this->assertSame('🔒 Этот путь откроется с 20 уровня.', $this->alert(QuestBranchChooseAction::class, 'questBranchOk_8_' . $fp));
         $this->assertSame(0, $this->branchRows(1));
     }
@@ -247,7 +247,7 @@ final class DeedsBotParityTest extends CIUnitTestCase
         $this->assertStringContainsString('А.', $web);
         $this->assertStringContainsString('🔒 🎒 Путь Б (нужно: 20 уровень)', $web);
 
-        $fp         = QuestChainService::branchFingerprint('g1', [7, 8], 7);
+        $fp         = QuestChainService::branchFingerprint('g1', [7, 8], $this->questRow(7));
         $botPreview = json_decode((string) $this->edited(QuestBranchChooseAction::class, 'questBranch_7')['reply_markup'], true);
         $this->assertIsArray($botPreview);
         $this->assertSame(['✅ Выбрать навсегда', '◀️ Назад'], array_column($botPreview['inline_keyboard'][0], 'text'));
@@ -527,5 +527,13 @@ final class DeedsBotParityTest extends CIUnitTestCase
             $this->conn->query("DROP TABLE IF EXISTS `{$t}`");
         }
         $this->conn->query('SET FOREIGN_KEY_CHECKS = 1');
+    }
+
+    /** Строка `quests` ветки — отпечаток развилки берёт из неё подпись, описание и уровень. */
+    private function questRow(int $id): array
+    {
+        $row = $this->conn->table('quests')->where('id', $id)->get()->getRowArray();
+
+        return is_array($row) ? $row : [];
     }
 }

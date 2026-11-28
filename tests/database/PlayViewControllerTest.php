@@ -1404,12 +1404,13 @@ final class PlayViewControllerTest extends CIUnitTestCase
         [$session, $charId] = $this->character('Ворон');
         $this->enableDeeds($charId);
         $branch = ['view' => 'tasks', 'op' => 'quest_branch'];
-        $fp     = static fn (int $id): string => QuestChainService::branchFingerprint('g1', [5, 6], $id);
+        $fp     = fn (int $id): string => QuestChainService::branchFingerprint('g1', [5, 6], $this->questRow($id));
         $rows   = fn (): int => $this->conn->table('quest_steps')->where('character_id', $charId)->whereIn('quest_id', [5, 6])->countAllResults();
 
         $this->assertSame(400, $this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'intent_id' => 'b0'], true)->response()->getStatusCode(), 'без отпечатка — не выбор');
         $stale = $this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'fp' => 'deadbeef', 'intent_id' => 'b9'], true));
         $this->assertSame('🔀 Развилка изменилась, пока ты читал. Открой её заново из «Доступных квестов».', $stale['alert']);
+        $this->assertStringContainsString('🔀 Развилка после', html_entity_decode($stale['html'], ENT_QUOTES | ENT_HTML5), 'отказ — снова «Доступные» с развилкой, куда и зовёт текст');
         $this->assertSame(0, $rows());
 
         $ok = $this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'fp' => $fp(5), 'intent_id' => 'b1'], true));
@@ -1435,7 +1436,7 @@ final class PlayViewControllerTest extends CIUnitTestCase
         $this->assertStringContainsString('Торговец', $preview);
         $this->assertStringContainsString('Торгуй с караванами.', $preview);
         $this->assertStringContainsString('⚠️ Выбор навсегда: после него путь «Разведчик» закроется — назад дороги нет.', $preview);
-        $fp = QuestChainService::branchFingerprint('g1', [5, 6], 5);
+        $fp = QuestChainService::branchFingerprint('g1', [5, 6], $this->questRow(5));
         $this->assertMatchesRegularExpression('~name="op" value="quest_branch"><input type="hidden" name="id" value="5"><input type="hidden" name="fp" value="' . $fp . '"><input type="hidden" name="intent_id" value="[0-9a-f]{32}"><button class="play-kb-btn is-primary" type="submit">✅ Выбрать навсегда</button>~su', $preview);
         $this->assertMatchesRegularExpression('~name="section" value="available"><button class="play-kb-btn" type="submit">◀️ Назад</button>~su', $preview);
         $this->assertSame(0, $this->conn->table('quest_steps')->where('character_id', $charId)->whereIn('quest_id', [5, 6])->countAllResults(), 'превью ничего не выбирает');
@@ -2478,5 +2479,13 @@ final class PlayViewControllerTest extends CIUnitTestCase
         }
         $this->conn->query('SET FOREIGN_KEY_CHECKS = 1');
         $this->conn->resetDataCache();
+    }
+
+    /** Строка `quests` ветки — отпечаток развилки берёт из неё подпись, описание и уровень. */
+    private function questRow(int $id): array
+    {
+        $row = $this->conn->table('quests')->where('id', $id)->get()->getRowArray();
+
+        return is_array($row) ? $row : [];
     }
 }

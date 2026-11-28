@@ -379,7 +379,9 @@ final class QuestChainServiceTest extends CIUnitTestCase
     /** Отпечаток, который экран показал бы для ветки $chosenId группы g1 с сиблингами $siblingIds. */
     private function fingerprint(array $siblingIds, int $chosenId): string
     {
-        return QuestChainService::branchFingerprint('g1', $siblingIds, $chosenId);
+        $row = Database::connect('tests')->table('quests')->where('id', $chosenId)->get()->getRowArray();
+
+        return QuestChainService::branchFingerprint('g1', $siblingIds, is_array($row) ? $row : []);
     }
 
     private function branchRows(int $charId): int
@@ -410,6 +412,42 @@ final class QuestChainServiceTest extends CIUnitTestCase
         $this->assertSame('fork_changed', $wrong['reason']);
         $this->assertSame(0, $this->branchRows(777));
         $this->assertSame('🔀 Развилка изменилась, пока ты читал. Открой её заново из «Доступных квестов».', QuestChainService::branchRefusalText('fork_changed'));
+    }
+
+    /** @return array<string, array{array<string, int|string>}> */
+    public static function forkEdits(): array
+    {
+        return [
+            'описание ветки' => [['description' => 'Теперь путь ведёт в болота.']],
+            'подпись ветки'  => [['branch_label' => '🤝 Путь А (новый)']],
+            'уровень ветки'  => [['min_level' => 5]],
+        ];
+    }
+
+    /**
+     * d3-on-branching-1128 ревью 1: правка админом того, что игрок читал в превью (описание, подпись, уровень
+     * выбранной ветки), между превью и подтверждением — «развилка изменилась», строки нет.
+     *
+     * @param array<string, int|string> $edit
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('forkEdits')]
+    public function testAnAdminEditOfTheChosenBranchAfterThePreviewIsForkChanged(array $edit): void
+    {
+        [$aId] = $this->seedFork();
+        Database::connect('tests')->table('quests')->where('id', $aId)->update(['description' => 'Путь через лес.']);
+        $this->enableBranching();
+        $this->completeForkPoint(777);
+
+        $svc  = new QuestChainService();
+        $seen = array_column($svc->pendingBranchOptions(777, 'ForkPoint'), 'fingerprint', 'quest_id')[$aId] ?? '';
+
+        Database::connect('tests')->table('quests')->where('id', $aId)->update($edit);
+
+        $res = $svc->chooseBranch(777, $aId, $seen);
+
+        $this->assertFalse($res['ok']);
+        $this->assertSame('fork_changed', $res['reason']);
+        $this->assertSame(0, $this->branchRows(777));
     }
 
     public function testTheRightFingerprintWritesOneRowAndARepeatIsAlreadyChosen(): void

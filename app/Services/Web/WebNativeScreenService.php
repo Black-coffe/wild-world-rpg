@@ -1347,6 +1347,20 @@ class WebNativeScreenService
      */
     public function questBranch(int $accountId, int $characterId, int $questId, string $fingerprint, string $intentId): ?string
     {
+        return $this->questBranchOutcome($accountId, $characterId, $questId, $fingerprint, $intentId)['alert'];
+    }
+
+    /**
+     * {@see questBranch()} с исходом: `refused` — ядро отказало (развилка изменилась, уровень, уже выбрано…),
+     * экран возвращает игрока в «Доступные», куда зовёт текст отказа; иначе — выбор сделан или это повтор
+     * того же намерения (d3-on-branching-1128, ревью 1).
+     *
+     * @return array{alert:?string, refused:bool}
+     *
+     * @throws InvalidArgumentException плохой квест, отпечаток или намерение
+     */
+    public function questBranchOutcome(int $accountId, int $characterId, int $questId, string $fingerprint, string $intentId): array
+    {
         if ($questId <= 0) {
             throw new InvalidArgumentException('bad branch id');
         }
@@ -1355,18 +1369,21 @@ class WebNativeScreenService
         }
         self::assertIntent($intentId);
         if (! $this->claim($accountId, $intentId, ':' . self::OP_QUEST_BRANCH)) {
-            return null;
+            return ['alert' => null, 'refused' => false];
         }
         $out = $this->chain->chooseBranch($characterId, $questId, $fingerprint);
         if (! $out['ok']) {
             $this->logRejected($characterId, 'QUEST_BRANCH_' . $questId, $out['reason']);
 
-            return QuestChainService::branchRefusalText($out['reason'], $out['min_level']);
+            return ['alert' => QuestChainService::branchRefusalText($out['reason'], $out['min_level']), 'refused' => true];
         }
         $title = $out['title_ru'] !== '' ? $out['title_ru'] : 'выбранный путь';
 
-        return "🔀 Путь выбран: {$title}." . ($out['reward'] > 0 ? " Награда за завершение: {$out['reward']} золота." : '')
-            . ' Остальные ветки этой развилки закрыты.';
+        return [
+            'alert'   => "🔀 Путь выбран: {$title}." . ($out['reward'] > 0 ? " Награда за завершение: {$out['reward']} золота." : '')
+                . ' Остальные ветки этой развилки закрыты.',
+            'refused' => false,
+        ];
     }
 
     /**

@@ -255,6 +255,14 @@ final class QuestChainService
      */
     public function branchLabelOf(array $quest): string
     {
+        return self::labelFrom($quest);
+    }
+
+    /**
+     * @param array<int|string,mixed> $quest
+     */
+    private static function labelFrom(array $quest): string
+    {
         $l = $quest['branch_label'] ?? null;
         if (is_string($l) && trim($l) !== '') {
             return trim($l);
@@ -403,7 +411,6 @@ final class QuestChainService
         }
 
         $group    = $this->branchGroupOf($quest);
-        $minLevel = $this->minLevelOf($quest);
         $titleRu  = is_string($quest['title_ru'] ?? null) ? $quest['title_ru'] : 'Этап развилки';
         $db       = Database::connect();
         $db->transBegin();
@@ -414,15 +421,25 @@ final class QuestChainService
 
             // Сиблинги той же развилки (тот же prerequisite + тот же branch_group) — под блокировкой:
             // отпечаток сверяется с развилкой, какой она есть в момент записи.
-            $siblingIds = $this->siblingIdsOf($questModel->getActiveBranchQuests($prereq), $group);
+            // Выбранная ветка — тоже из этой выборки: подпись, описание и уровень, какими их видит игрок сейчас.
+            $siblings   = $questModel->getActiveBranchQuests($prereq);
+            $siblingIds = $this->siblingIdsOf($siblings, $group);
             if (! in_array($questId, $siblingIds, true)) {
                 $siblingIds[] = $questId;
             }
+            $chosen = $quest;
+            foreach ($siblings as $b) {
+                if (is_numeric($b['id'] ?? null) && (int) $b['id'] === $questId) {
+                    $chosen = $b;
+                    break;
+                }
+            }
+            $minLevel = $this->minLevelOf($chosen);
 
             $refusal = null;
             if ($questStepsModel->countStepsForQuests($characterId, $siblingIds) > 0) {
                 $refusal = $fail('already_chosen');
-            } elseif (! hash_equals(self::branchFingerprint($group, $siblingIds, $questId), $fingerprint)) {
+            } elseif (! hash_equals(self::branchFingerprint($group, $siblingIds, $chosen), $fingerprint)) {
                 $refusal = $fail('fork_changed');
             } elseif ($level < $minLevel) {
                 $refusal = $fail('level_locked', $minLevel);
@@ -465,16 +482,22 @@ final class QuestChainService
 
     /**
      * Короткий отпечаток развилки, которую игрок видел в превью: группа, отсортированные id сиблингов и
-     * выбранная ветка. Влезает в callback_data Telegram (64 байта) вместе с маршрутом и id квеста.
+     * выбранная ветка с тем, что о ней написано на экране, — подпись, описание и `min_level`. Правка любого из
+     * них админом между превью и подтверждением даёт fork_changed (d3-on-branching-1128, ревью 1). Влезает в
+     * callback_data Telegram (64 байта) вместе с маршрутом и id квеста.
      *
-     * @param list<int> $siblingIds
+     * @param list<int>               $siblingIds
+     * @param array<int|string,mixed> $chosen     строка `quests` выбранной ветки
      */
-    public static function branchFingerprint(string $group, array $siblingIds, int $chosenId): string
+    public static function branchFingerprint(string $group, array $siblingIds, array $chosen): string
     {
         $ids = array_values(array_unique(array_map('intval', $siblingIds)));
         sort($ids);
+        $chosenId    = is_numeric($chosen['id'] ?? null) ? (int) $chosen['id'] : 0;
+        $description = is_string($chosen['description'] ?? null) ? trim($chosen['description']) : '';
+        $payload     = json_encode([$group, $ids, $chosenId, self::labelFrom($chosen), $description, self::minLevelFrom($chosen)], JSON_UNESCAPED_UNICODE);
 
-        return substr(hash('sha256', $group . '|' . implode(',', $ids) . '|' . $chosenId), 0, self::FINGERPRINT_LENGTH);
+        return substr(hash('sha256', is_string($payload) ? $payload : ''), 0, self::FINGERPRINT_LENGTH);
     }
 
     /**
@@ -483,6 +506,14 @@ final class QuestChainService
      * @param array<int|string,mixed> $quest
      */
     public function minLevelOf(array $quest): int
+    {
+        return self::minLevelFrom($quest);
+    }
+
+    /**
+     * @param array<int|string,mixed> $quest
+     */
+    private static function minLevelFrom(array $quest): int
     {
         $l = $quest['min_level'] ?? null;
 
@@ -566,7 +597,7 @@ final class QuestChainService
                 'description' => is_string($b['description'] ?? null) ? trim($b['description']) : '',
                 'min_level'   => $minLevel,
                 'locked'      => $characterLevel < $minLevel,
-                'fingerprint' => self::branchFingerprint($group, $this->siblingIdsOf($branches, $group), $qId),
+                'fingerprint' => self::branchFingerprint($group, $this->siblingIdsOf($branches, $group), $b),
             ];
         }
         return $out;

@@ -366,18 +366,28 @@ class Play extends BaseController
             $intentId = $this->request->getPost('intent_id');
             $intentId = is_string($intentId) ? $intentId : '';
             // d3-on-branching-1128: ветка — только с отпечатком развилки из превью (сверяет ядро под блокировкой).
-            $fp = $this->request->getPost('fp');
+            $fp      = $this->request->getPost('fp');
+            $refused = false;
             try {
-                $alert = $op === WebNativeScreenService::OP_QUEST_START
-                    ? $this->native()->questStart($accountId, $characterId, $tasks['id'] ?? 0, $intentId)
-                    : $this->native()->questBranch($accountId, $characterId, $tasks['id'] ?? 0, is_string($fp) ? $fp : '', $intentId);
+                if ($op === WebNativeScreenService::OP_QUEST_START) {
+                    $alert = $this->native()->questStart($accountId, $characterId, $tasks['id'] ?? 0, $intentId);
+                } else {
+                    $branch  = $this->native()->questBranchOutcome($accountId, $characterId, $tasks['id'] ?? 0, is_string($fp) ? $fp : '', $intentId);
+                    $alert   = $branch['alert'];
+                    $refused = $branch['refused'];
+                }
             } catch (InvalidArgumentException $e) {
                 log_message('info', '[Play.view] quest ' . $op . ' rejected: ' . $e->getMessage());
 
                 return $this->rejected($characterId);
             }
-            // Старт — карточка квеста (теперь «идёт»), ветка — список активных.
-            $tasks = $op === WebNativeScreenService::OP_QUEST_START ? ['section' => 'quest'] + $tasks : ['section' => 'active'];
+            // Старт — карточка квеста (теперь «идёт»); выбранная ветка — список активных; отказ ядра — «Доступные»,
+            // откуда текст отказа зовёт открыть развилку заново.
+            $tasks = match (true) {
+                $op === WebNativeScreenService::OP_QUEST_START => ['section' => 'quest'] + $tasks,
+                $refused                                       => ['section' => 'available'],
+                default                                        => ['section' => 'active'],
+            };
         } elseif ($view === WebNativeScreenService::VIEW_BASE && $op === WebNativeScreenService::OP_BUILD_START) {
             $intentId = $this->request->getPost('intent_id');
             try {
