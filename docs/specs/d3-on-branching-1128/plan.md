@@ -88,7 +88,17 @@ both clients, then prod.
     - a character without the fork point completion does not get the fork.
     These fail today because there is no fingerprint and no `min_level` check.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/QuestChainServiceTest.php` + phpstan
-- [ ] S2 Fork screens: descriptions, preview → confirm, web players notified - asks: 1, 2
+- [x] S2 Fork screens: descriptions, preview → confirm, web players notified - asks: 1, 2
+  - outside: `app/Services/Quest/QuestListService.php` — `branchPreview()` and the fork texts live in the core so
+    the bot and `/play` share one preview model and one wording (ADR-190); `app/Services/Quest/QuestChainService.php`
+    + `tests/database/QuestChainServiceTest.php` — `chooseBranch()` fingerprint made required (S1 hand-off), old
+    test calls pass one; `app/Controllers/Play.php` — reads `fp` from the confirm form and passes it to
+    `questBranch()`; `tests/unit/Views/PlayViewsTest.php` — its tasks-view test asserted the old one-tap
+    `quest_branch` forms on the list, now asserts preview links and the confirm form with `fp`.
+  - recon correction: the old `resolveChatId()` already returned the virtual chat id for web-only characters (they
+    always have a virtual `telegram_users` row, ADR-189), so web players were already notified; the switch to
+    `TelegramChatResolver` is consistency, and its test is a regression guard (it failed only on the missing
+    descriptions).
   - files: `app/Controllers/Telegram/Commands/Actions/Quest/QuestBranchChooseAction.php` (+ preview route in
     `app/Config/CallbackRoutes.php`), `app/TaskHandlers/Quests/QuestObjectiveHandler.php` (descriptions in the fork
     notification; chat via `TelegramChatResolver`), `app/Controllers/Telegram/Commands/Actions/Quest/AvailableQuests.php`,

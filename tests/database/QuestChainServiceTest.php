@@ -273,11 +273,11 @@ final class QuestChainServiceTest extends CIUnitTestCase
 
     public function testChooseBranchHappyPath(): void
     {
-        [$aId] = $this->seedFork();
+        [$aId, $bId] = $this->seedFork();
         $this->enableBranching();
         $this->completeForkPoint(777);
 
-        $res = (new QuestChainService())->chooseBranch(777, $aId);
+        $res = (new QuestChainService())->chooseBranch(777, $aId, $this->fingerprint([$aId, $bId], $aId));
         $this->assertTrue($res['ok']);
         $this->assertSame(1500, $res['reward']);
         $step = Database::connect('tests')->table('quest_steps')
@@ -288,19 +288,19 @@ final class QuestChainServiceTest extends CIUnitTestCase
 
     public function testChooseBranchRejectsWhenDisabled(): void
     {
-        [$aId] = $this->seedFork();
+        [$aId, $bId] = $this->seedFork();
         $this->completeForkPoint(777); // branching НЕ включён
-        $res = (new QuestChainService())->chooseBranch(777, $aId);
+        $res = (new QuestChainService())->chooseBranch(777, $aId, $this->fingerprint([$aId, $bId], $aId));
         $this->assertFalse($res['ok']);
         $this->assertSame('disabled', $res['reason']);
     }
 
     public function testChooseBranchRejectsWhenPrereqNotMet(): void
     {
-        [$aId] = $this->seedFork();
+        [$aId, $bId] = $this->seedFork();
         $this->enableBranching();
         // ForkPoint НЕ завершён персонажем.
-        $res = (new QuestChainService())->chooseBranch(777, $aId);
+        $res = (new QuestChainService())->chooseBranch(777, $aId, $this->fingerprint([$aId, $bId], $aId));
         $this->assertFalse($res['ok']);
         $this->assertSame('prereq_not_met', $res['reason']);
     }
@@ -312,10 +312,10 @@ final class QuestChainServiceTest extends CIUnitTestCase
         $this->completeForkPoint(777);
 
         $svc = new QuestChainService();
-        $first = $svc->chooseBranch(777, $aId);
+        $first = $svc->chooseBranch(777, $aId, $this->fingerprint([$aId, $bId], $aId));
         $this->assertTrue($first['ok']);
         // вторая ветка той же группы → отказ (выбор необратим).
-        $second = $svc->chooseBranch(777, $bId);
+        $second = $svc->chooseBranch(777, $bId, $this->fingerprint([$aId, $bId], $bId));
         $this->assertFalse($second['ok']);
         $this->assertSame('already_chosen', $second['reason']);
     }
@@ -334,13 +334,13 @@ final class QuestChainServiceTest extends CIUnitTestCase
 
     public function testChoosingTheSameBranchTwiceWritesOneRow(): void
     {
-        [$aId] = $this->seedFork();
+        [$aId, $bId] = $this->seedFork();
         $this->enableBranching();
         $this->completeForkPoint(777);
 
         $svc    = new QuestChainService();
-        $first  = $svc->chooseBranch(777, $aId);
-        $second = $svc->chooseBranch(777, $aId);
+        $first  = $svc->chooseBranch(777, $aId, $this->fingerprint([$aId, $bId], $aId));
+        $second = $svc->chooseBranch(777, $aId, $this->fingerprint([$aId, $bId], $aId));
 
         $this->assertTrue($first['ok']);
         $this->assertFalse($second['ok']);
@@ -365,8 +365,8 @@ final class QuestChainServiceTest extends CIUnitTestCase
             $blocked = $this->characterLockIsHeld(777);
         });
 
-        $first = (new QuestChainService())->chooseBranch(777, $aId);
-        $other = (new QuestChainService())->chooseBranch(777, $bId);
+        $first = (new QuestChainService())->chooseBranch(777, $aId, $this->fingerprint([$aId, $bId], $aId));
+        $other = (new QuestChainService())->chooseBranch(777, $bId, $this->fingerprint([$aId, $bId], $bId));
 
         $this->assertTrue($first['ok']);
         $this->assertTrue($blocked, 'во время проверки строка персонажа заблокирована — второй выбор ждёт');

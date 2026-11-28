@@ -366,11 +366,12 @@ final class QuestChainService
      * `$fingerprint` — отпечаток {@see branchFingerprint()}, который игрок видел в превью. Под той же
      * блокировкой сиблинги перечитываются и отпечаток пересчитывается; не совпал → fork_changed, строки
      * нет. Уровень персонажа читается той же блокирующей выборкой; ниже min_level → level_locked.
-     * `null` — вызов без превью (экраны до S2 этой спеки): отпечаток не сверяется.
+     * Отпечаток обязателен: оба экрана выбирают только из превью (`questBranchOk_<id>_<fp>` в боте,
+     * `op=quest_branch` с `fp` на `/play`).
      *
      * @return array{ok:bool,reason:string,title_ru:string,reward:int,min_level:int}
      */
-    public function chooseBranch(int $characterId, int $questId, ?string $fingerprint = null): array
+    public function chooseBranch(int $characterId, int $questId, string $fingerprint): array
     {
         $fail = static fn (string $reason, int $minLevel = 0): array => ['ok' => false, 'reason' => $reason, 'title_ru' => '', 'reward' => 0, 'min_level' => $minLevel];
 
@@ -421,7 +422,7 @@ final class QuestChainService
             $refusal = null;
             if ($questStepsModel->countStepsForQuests($characterId, $siblingIds) > 0) {
                 $refusal = $fail('already_chosen');
-            } elseif ($fingerprint !== null && ! hash_equals(self::branchFingerprint($group, $siblingIds, $questId), $fingerprint)) {
+            } elseif (! hash_equals(self::branchFingerprint($group, $siblingIds, $questId), $fingerprint)) {
                 $refusal = $fail('fork_changed');
             } elseif ($level < $minLevel) {
                 $refusal = $fail('level_locked', $minLevel);

@@ -13,6 +13,7 @@ use App\Services\Player\CharacterSheetService;
 use App\Services\Player\EquipmentLoadoutService;
 use App\Services\Player\InventoryViewService;
 use App\Services\Quest\DailyTaskService;
+use App\Services\Quest\QuestChainService;
 use App\Services\Tasks\TasksSurfaceService;
 use App\Services\Telegram\BotMenuService;
 use App\Services\Web\AccountService;
@@ -1334,7 +1335,13 @@ final class PlayViewControllerTest extends CIUnitTestCase
         $this->assertMatchesRegularExpression('~name="section" value="quest"><input type="hidden" name="id" value="1"><button class="play-kb-btn" type="submit">📜 Запас дров · 🏆 300 · золото</button>~su', $avail);
         $this->assertStringContainsString('🔒 Второй этап (нужно: после квеста «Запас дров»)', $avail);
         $this->assertStringContainsString('🔀 Развилка после «Разминка»', $avail);
-        $this->assertMatchesRegularExpression('~name="op" value="quest_branch"><input type="hidden" name="id" value="5">.*?🔀 Торговец</button>~su', $avail);
+        // d3-on-branching-1128 S2: под веткой — описание, ветка выше уровня — замок; кнопка ведёт в превью, не выбирает.
+        $this->assertStringContainsString('Торгуй с караванами.', $avail);
+        $this->assertStringContainsString('Разведай пустошь.', $avail);
+        $this->assertStringContainsString('🔒 Разведчик (нужно: 5 уровень)', $avail);
+        $this->assertMatchesRegularExpression('~name="section" value="branch"><input type="hidden" name="id" value="5"><button class="play-kb-btn" type="submit">Торговец</button>~su', $avail);
+        $this->assertMatchesRegularExpression('~name="section" value="branch"><input type="hidden" name="id" value="6"><button class="play-kb-btn" type="submit">🔒 Разведчик</button>~su', $avail);
+        $this->assertStringNotContainsString('value="quest_branch"', $avail, 'со списка выбор не делается');
 
         $card = $post(['section' => 'quest', 'id' => '1']);
         $this->assertStringContainsString('📜 Запас дров</h3>', $card);
@@ -1388,20 +1395,59 @@ final class PlayViewControllerTest extends CIUnitTestCase
         $this->assertStringEndsWith('/play?view=tasks&section=quest&id=1', $res->response()->getHeaderLine('Location'));
     }
 
-    /** Ветка развилки: один раз на `intent_id`, вторая ветка той же развилки — отказ ядра, строка одна. */
+    /**
+     * Ветка развилки: выбор — только с отпечатком превью; один раз на `intent_id`, вторая ветка той же развилки —
+     * отказ ядра, строка одна. Чужой отпечаток — «развилка изменилась», без отпечатка — 400.
+     */
     public function testBranchChoiceDedupsAndClosesTheSiblings(): void
     {
         [$session, $charId] = $this->character('Ворон');
         $this->enableDeeds($charId);
         $branch = ['view' => 'tasks', 'op' => 'quest_branch'];
+        $fp     = static fn (int $id): string => QuestChainService::branchFingerprint('g1', [5, 6], $id);
+        $rows   = fn (): int => $this->conn->table('quest_steps')->where('character_id', $charId)->whereIn('quest_id', [5, 6])->countAllResults();
 
-        $ok = $this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'intent_id' => 'b1'], true));
+        $this->assertSame(400, $this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'intent_id' => 'b0'], true)->response()->getStatusCode(), 'без отпечатка — не выбор');
+        $stale = $this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'fp' => 'deadbeef', 'intent_id' => 'b9'], true));
+        $this->assertSame('🔀 Развилка изменилась, пока ты читал. Открой её заново из «Доступных квестов».', $stale['alert']);
+        $this->assertSame(0, $rows());
+
+        $ok = $this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'fp' => $fp(5), 'intent_id' => 'b1'], true));
         $this->assertSame('🔀 Путь выбран: Путь торговца. Награда за завершение: 200 золота. Остальные ветки этой развилки закрыты.', $ok['alert']);
         $this->assertStringContainsString('🛡️ Путь торговца', html_entity_decode($ok['html'], ENT_QUOTES | ENT_HTML5), 'после выбора — активные');
-        $this->assertNull($this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'intent_id' => 'b1'], true))['alert']);
-        $other = $this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '6', 'intent_id' => 'b2'], true));
+        $this->assertNull($this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'fp' => $fp(5), 'intent_id' => 'b1'], true))['alert']);
+        $again = $this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '5', 'fp' => $fp(5), 'intent_id' => 'b3'], true));
+        $this->assertSame('🔀 Ты уже выбрал путь на этой развилке — назад дороги нет.', $again['alert'], 'второе подтверждение — «уже выбрано»');
+        $other = $this->json($this->postWithCsrf($session, 'play/view', $branch + ['id' => '6', 'fp' => $fp(6), 'intent_id' => 'b2'], true));
         $this->assertSame('🔀 Ты уже выбрал путь на этой развилке — назад дороги нет.', $other['alert']);
-        $this->assertSame(1, $this->conn->table('quest_steps')->where('character_id', $charId)->whereIn('quest_id', [5, 6])->countAllResults());
+        $this->assertSame(1, $rows());
+    }
+
+    /** Тап по ветке открывает превью: описание, что закроется, «✅ Выбрать навсегда» с отпечатком и «◀️ Назад»; строки нет. */
+    public function testBranchTapOpensAPreviewWithConfirmAndBack(): void
+    {
+        [$session, $charId] = $this->character('Ворон');
+        $this->enableDeeds($charId);
+        $post = fn (array $nav): string => html_entity_decode($this->json($this->postWithCsrf($session, 'play/view', ['view' => 'tasks'] + $nav, true))['html'], ENT_QUOTES | ENT_HTML5);
+
+        $preview = $post(['section' => 'branch', 'id' => '5']);
+        $this->assertStringContainsString('🔀 Развилка после «Разминка»', $preview);
+        $this->assertStringContainsString('Торговец', $preview);
+        $this->assertStringContainsString('Торгуй с караванами.', $preview);
+        $this->assertStringContainsString('⚠️ Выбор навсегда: после него путь «Разведчик» закроется — назад дороги нет.', $preview);
+        $fp = QuestChainService::branchFingerprint('g1', [5, 6], 5);
+        $this->assertMatchesRegularExpression('~name="op" value="quest_branch"><input type="hidden" name="id" value="5"><input type="hidden" name="fp" value="' . $fp . '"><input type="hidden" name="intent_id" value="[0-9a-f]{32}"><button class="play-kb-btn is-primary" type="submit">✅ Выбрать навсегда</button>~su', $preview);
+        $this->assertMatchesRegularExpression('~name="section" value="available"><button class="play-kb-btn" type="submit">◀️ Назад</button>~su', $preview);
+        $this->assertSame(0, $this->conn->table('quest_steps')->where('character_id', $charId)->whereIn('quest_id', [5, 6])->countAllResults(), 'превью ничего не выбирает');
+
+        $back = $post(['section' => 'available']);
+        $this->assertStringContainsString('🔀 Развилка после «Разминка»', $back, '«Назад» — снова список с развилкой');
+
+        $locked = $post(['section' => 'branch', 'id' => '6']);
+        $this->assertStringContainsString('🔒 Разведчик (нужно: 5 уровень)', $locked);
+        $this->assertStringContainsString('🔒 Этот путь откроется с 5 уровня.', $locked);
+        $this->assertStringNotContainsString('✅ Выбрать навсегда', $locked, 'закрытая по уровню ветка — без подтверждения');
+        $this->assertMatchesRegularExpression('~name="section" value="available"><button class="play-kb-btn" type="submit">◀️ Назад</button>~su', $locked);
     }
 
     // ── w2-n6-trade-storage-03: «🛒 Магазин» и «📦 Склад базы» ────────────
@@ -1855,8 +1901,8 @@ final class PlayViewControllerTest extends CIUnitTestCase
             . " (3, 'Второй этап', 'ChainStage', 'Этап цепочки.', 'active', 1, 100, 'gold', NULL, NULL, NULL, 'CollectWood', NULL, NULL),"
             . " (4, 'Разминка', 'Warmup', 'Первые шаги.', 'active', 1, 50, 'gold', 'collect_resource', 'wood', 1, NULL, NULL, NULL),"
             . " (2, 'Изучить 30 ячеек', 'Explore30Cells', 'Разведка.', 'active', 1, 500, 'gold', NULL, NULL, NULL, NULL, NULL, NULL),"
-            . " (5, 'Путь торговца', 'TraderPath', 'Ветка.', 'active', 1, 200, 'gold', 'collect_resource', 'wood', 5, 'Warmup', 'g1', 'Торговец'),"
-            . " (6, 'Путь разведчика', 'ScoutPath', 'Ветка.', 'active', 1, 200, 'gold', 'collect_resource', 'wood', 5, 'Warmup', 'g1', 'Разведчик')"
+            . " (5, 'Путь торговца', 'TraderPath', 'Торгуй с караванами.', 'active', 1, 200, 'gold', 'collect_resource', 'wood', 5, 'Warmup', 'g1', 'Торговец'),"
+            . " (6, 'Путь разведчика', 'ScoutPath', 'Разведай пустошь.', 'active', 5, 200, 'gold', 'collect_resource', 'wood', 5, 'Warmup', 'g1', 'Разведчик')"
         );
         $this->conn->table('quest_steps')->insert(['quest_id' => 4, 'character_id' => $charId, 'step_order' => 1, 'description' => 'Разминка', 'is_completed' => 1]);
         $this->conn->query("INSERT INTO biomes (id, name) VALUES (1, 'Лес')");
