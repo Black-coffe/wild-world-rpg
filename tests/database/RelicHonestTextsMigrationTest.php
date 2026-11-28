@@ -50,6 +50,8 @@ final class RelicHonestTextsMigrationTest extends CIUnitTestCase
             => '— самый дорогой трофей пещер: его добывают выжившие с сотого уровня.',
         '— редчайшая находка для эндгейма.'
             => '— добыча глубоких залов для выживших с 75 уровня.',
+        'редчайшие реликвии'
+            => 'трофеи ветеранов',
     ];
 
     /** Пост о событии «Открытие скрытых подземелий»: старая фраза → новая. */
@@ -119,6 +121,7 @@ final class RelicHonestTextsMigrationTest extends CIUnitTestCase
             }
             $this->assertSame($this->canon($slug), $post, "пост {$slug} в БД совпадает с канон-файлом сайта");
         }
+        $this->assertStringNotContainsString('редчайшие реликвии', $this->post(self::CAVE_SLUG), 'вступление поста пещер: реликвии — трофеи ветеранов, не «редчайшие»');
         $this->assertStringNotContainsString('для крафта', $this->post(self::EVENT_SLUG), 'реликвии не идут в крафт — пост об этом не говорит');
         $this->assertStringNotContainsString('недоступно другим', $this->post(self::EVENT_SLUG));
 
