@@ -77,7 +77,7 @@ both clients, then prod.
   happens on the owner's word.
 
 ## Stories
-- [ ] S1 Fork engine: fingerprint, level gate, who sees a fork - asks: 1, 2
+- [x] S1 Fork engine: fingerprint, level gate, who sees a fork - asks: 1, 2
   - files: `app/Services/Quest/QuestChainService.php`, `tests/database/QuestChainServiceTest.php`; vault
     `tech-writing/services/QuestChainService.md`
   - test first:
