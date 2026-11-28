@@ -1,5 +1,5 @@
 # D3-ON #1: turn on quest forks W11 and faction epilogues W12 (plan)
-**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/d3-on-branching-1128` · **Approved:** no
+**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/d3-on-branching-1128` · **Approved:** «Approve (Recommended)», 2026-11-28
 
 ## Goal
 The fork engine is built and tested, but three things are missing before the flag can go on:
