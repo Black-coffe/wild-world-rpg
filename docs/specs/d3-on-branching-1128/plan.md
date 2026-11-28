@@ -36,13 +36,25 @@ both clients, then prod.
   checked). A level-locked fork shows «🔒 … (нужно: N уровень)», following the UX-DISCOVERABILITY rule.
 
 **Demo quests**
-- They are removed by an idempotent delete migration on the three `title_en`. `quest_steps` goes with them via
-  CASCADE. `quests` is KEEP, so WipeManifest does not change.
+- They are removed by an idempotent delete migration on the three `title_en`. The only foreign keys to `quests` on
+  prod are `quest_steps.quest_id` and `quest_requirements.quest_id`, both `ON DELETE CASCADE` (information_schema,
+  2026-11-28); prod has 0 demo `quest_steps`. `quests` is KEEP, so WipeManifest does not change.
+
+**Who sees an epilogue**
+- One flag gates W11 and W12 (`branchingEnabled()` is the only reader). Epilogue rows have no `faction_id`; the
+  «right players» are those who completed the fork point (the faction chain's final). S1 tests that a character
+  without that completion does not see the fork.
+
+**Web-only players**
+- The fork notification resolves the chat by `telegram_users.telegram_id` and returns 0 for a web-only character
+  (`QuestObjectiveHandler.php:437-448`), so `/play` players would miss it. S2 switches it to `TelegramChatResolver`
+  (already used by robots), which handles `VirtualChat` (ADR-189, `.claude/rules/game-integrity.md`).
 
 **Switching the flag**
-- Preprod: switched by SQL on testbot. DB manipulation there is allowed (memory
-  `feedback_testbot_db_manipulation_allowed`), and the parity script then shows preprod ≠ prod only for this key until
-  prod is switched.
+- Preprod: switched by SQL on testbot, to exactly the value prod will get (true), then `php spark cache:clear`
+  (60 s `GameSettings` cache). DB manipulation there is allowed (memory `feedback_testbot_db_manipulation_allowed`);
+  the parity script shows preprod ≠ prod only for this key until prod is switched. The key already carries its
+  rationale/above/below texts in admin (seeded with W11); S3 checks they no longer say «готовится».
 - Prod: switched through the admin panel `/admin/game-settings` (audit trail), on the owner's word after a green
   preprod Tier-3. Either the owner does it, or I do it with chrome-devtools under the owner's login.
 - Order: deploy the code → Tier-3 on preprod with the flag on → prod tag → flip on prod → check on prod.
@@ -65,27 +77,37 @@ both clients, then prod.
   happens on the owner's word.
 
 ## Stories
-- [ ] S1 Fork choice shows what each path means and asks to confirm - asks: 1, 2
-  - files: `app/Services/Quest/QuestChainService.php` (fingerprint, `min_level`), `app/Controllers/Telegram/Commands/Actions/Quest/QuestBranchChooseAction.php`
-    (+ preview route in `app/Config/CallbackRoutes.php`), `app/TaskHandlers/Quests/QuestObjectiveHandler.php` (fork notification),
-    `app/Controllers/Telegram/Commands/Actions/Quest/AvailableQuests.php`, `app/Services/Web/WebNativeScreenService.php`,
-    `app/Views/site/_play/native_tasks.php`, tests in `tests/database/QuestChainServiceTest.php`, `tests/database/PlayViewControllerTest.php`,
-    `tests/database/DeedsBotParityTest.php`; vault tech-writing notes for the touched classes
+- [ ] S1 Fork engine: fingerprint, level gate, who sees a fork - asks: 1, 2
+  - files: `app/Services/Quest/QuestChainService.php`, `tests/database/QuestChainServiceTest.php`; vault
+    `tech-writing/services/QuestChainService.md`
   - test first:
-    - the choice with a stale or wrong fingerprint is refused and writes no row;
-    - the choice with the right fingerprint writes one row; a repeat gives `already_chosen`;
-    - a branch above the character's level cannot be chosen and is listed as locked;
-    - fork screens contain each branch's description in both clients;
-    - a retro player (prerequisite completed before the flag) sees the fork once and loses it after choosing.
-    These fail today because there is no fingerprint, no `min_level` check and no description on the screens.
-  - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/QuestChainServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/QuestListServiceTest.php tests/unit/Services/Tasks/TasksSurfaceServiceTest.php` + phpstan
-- [ ] S2 Demo fork quests removed - asks: 3
+    - a choice with a stale or wrong fingerprint is refused and writes no row;
+    - a choice with the right fingerprint writes one row; a repeat gives `already_chosen`;
+    - a branch above the character's level cannot be chosen and is reported as locked with its level;
+    - a retro player (fork point completed before the flag) gets the fork once and loses it after choosing;
+    - a character without the fork point completion does not get the fork.
+    These fail today because there is no fingerprint and no `min_level` check.
+  - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/QuestChainServiceTest.php` + phpstan
+- [ ] S2 Fork screens: descriptions, preview → confirm, web players notified - asks: 1, 2
+  - files: `app/Controllers/Telegram/Commands/Actions/Quest/QuestBranchChooseAction.php` (+ preview route in
+    `app/Config/CallbackRoutes.php`), `app/TaskHandlers/Quests/QuestObjectiveHandler.php` (descriptions in the fork
+    notification; chat via `TelegramChatResolver`), `app/Controllers/Telegram/Commands/Actions/Quest/AvailableQuests.php`,
+    `app/Services/Web/WebNativeScreenService.php`, `app/Views/site/_play/native_tasks.php`, tests in
+    `tests/database/PlayViewControllerTest.php`, `tests/database/DeedsBotParityTest.php`; vault tech-writing notes
+  - test first:
+    - fork screens in both clients show each branch's description and a locked branch as «🔒 … (нужно: …)»;
+    - the first tap opens a preview, not a choice; «◀️ Назад» returns; «✅ Выбрать навсегда» chooses;
+    - bot and `/play` show the same options and buttons (parity test);
+    - a web-only character gets the fork notification.
+    These fail today: one tap chooses, no descriptions, and the chat resolver returns 0 for web-only characters.
+  - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/QuestListServiceTest.php tests/unit/Services/Tasks/TasksSurfaceServiceTest.php` + phpstan
+- [ ] S3 Demo fork quests removed - asks: 3
   - files: new migration `<date>_DeleteW11DemoBranchQuests.php` (idempotent, `down()` re-seeds the three rows as in
     `2026-06-04-120000_W11SeedDemoBranchQuests.php`), test
   - test first: after `up()` no `quests` row has `title_en` in the demo set and their `quest_steps` are gone; a second
     `up()` changes nothing. Fails today because the migration does not exist.
   - check: the new test + `php -l` of the migration
-- [ ] S3 Guide section, tip, canon and announcement draft - asks: 4, 5, 7
+- [ ] S4 Guide section, tip, canon and announcement draft - asks: 4, 5, 7
   - files: `app/Services/Onboarding/GuideCatalog.php` (section `forks`, flag-gated), `app/Services/Player/TipService.php`
     (`FLAGGED_TIPS`), new migration `<date>_SeedQuestForksTip.php`, `GAME_DESCRIPTION.md:427-436,893` (live, not
     «готовится»), vault `lore/quests/Квесты-и-этапы.md:34-36`, `lore/index.md:61`, `apps/quests/index.md:41`,
@@ -97,6 +119,9 @@ both clients, then prod.
 
 ## Test command
 `vendor/bin/phpunit --no-coverage --no-progress tests/database/QuestChainServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/QuestListServiceTest.php tests/unit/Services/Tasks/TasksSurfaceServiceTest.php tests/unit/Services/Onboarding tests/database/TipServiceTest.php`
+
+Cross-check (Sonnet, 2026-11-28): asked for FK check on demo delete, «right players» test, web-only notification,
+explicit preprod value + cache, and splitting S1; all applied.
 
 ## Descoped
 (none)
