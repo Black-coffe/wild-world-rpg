@@ -117,7 +117,13 @@ both clients, then prod.
   - test first: after `up()` no `quests` row has `title_en` in the demo set and their `quest_steps` are gone; a second
     `up()` changes nothing. Fails today because the migration does not exist.
   - check: the new test + `php -l` of the migration
-- [ ] S4 Guide section, tip, canon and announcement draft - asks: 4, 5, 7
+- [x] S4 Guide section, tip, canon and announcement draft - asks: 4, 5, 7
+  - outside: `tests/unit/Services/Onboarding/QuestForksGuideTipTest.php` — the guide/tip test as its own file, not
+    under the `GuideCatalog*Test.php` name (same folder, in the story check); vault `tech-writing/services/GuideCatalog.md`
+    and `tech-writing/services/TipService.md` — tech-writing contract for the two touched services;
+    `GAME_DESCRIPTION.md` row 10 of the mismatch table and its closing line — record of this canon change next to
+    the H6.2 row; the tip migration also rewrites the four `quests.branching_enabled` admin texts (dispatch: «fix
+    them in the same text migration»; W11 wrote «Ship dormant … активация в конце ROADMAP» and a one-tap choice).
   - files: `app/Services/Onboarding/GuideCatalog.php` (section `forks`, flag-gated), `app/Services/Player/TipService.php`
     (`FLAGGED_TIPS`), new migration `<date>_SeedQuestForksTip.php`, `GAME_DESCRIPTION.md:427-436,893` (live, not
     «готовится»), vault `lore/quests/Квесты-и-этапы.md:34-36`, `lore/index.md:61`, `apps/quests/index.md:41`,

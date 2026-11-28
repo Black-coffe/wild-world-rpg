@@ -38,6 +38,8 @@ final class TipService
      */
     public const FLAGGED_TIPS = [
         'TributeDominance' => 'tribute.enabled',
+        // d3-on-branching-1128 S4: совет о развилках квестов (SeedQuestForksTip) — пока развилки выключены, молчит.
+        'QuestForks'       => 'quests.branching_enabled',
     ];
 
     private GameTipsModel $tips;

@@ -237,6 +237,73 @@ final class TipServiceTest extends CIUnitTestCase
         $this->assertSame('TributeDominance', $tip['title_en']);
     }
 
+    private function setBranchingFlag(bool $on): void
+    {
+        Database::connect('tests')->table('game_settings')->insert([
+            'setting_key' => 'quests.branching_enabled', 'category' => 'world', 'value_type' => 'bool', 'value_bool' => $on ? 1 : 0,
+        ]);
+    }
+
+    private function runForksTipMigration(): \App\Database\Migrations\SeedQuestForksTip
+    {
+        require_once APPPATH . 'Database/Migrations/2027-01-07-100000_SeedQuestForksTip.php';
+
+        return new \App\Database\Migrations\SeedQuestForksTip(Database::forge('tests'));
+    }
+
+    /** d3-on-branching-1128 S4: совет о развилках (из настоящей миграции) скрыт, пока развилки выключены. */
+    public function testQuestForksTipNotPickedWhileBranchingOff(): void
+    {
+        $this->runForksTipMigration()->up();
+        $this->setBranchingFlag(false);
+        $charId = $this->seedCharacter();
+
+        $this->assertNull((new TipService())->pickForCharacter($charId), 'QuestForks выдан при quests.branching_enabled=0');
+    }
+
+    public function testQuestForksTipPickedWhenBranchingOn(): void
+    {
+        $this->runForksTipMigration()->up();
+        $this->setBranchingFlag(true);
+        $charId = $this->seedCharacter();
+
+        $tip = (new TipService())->pickForCharacter($charId);
+        $this->assertIsArray($tip);
+        $this->assertSame('QuestForks', $tip['title_en']);
+        $this->assertSame('квесты', $tip['tip_type']);
+    }
+
+    /** Миграция идемпотентна по title_en и переписывает «спящие» тексты флага; down() их возвращает. */
+    public function testQuestForksMigrationIsIdempotentAndRewritesSettingTexts(): void
+    {
+        $db = Database::connect('tests');
+        foreach (['rationale_text', 'effect_text', 'above_effect_text', 'below_effect_text'] as $col) {
+            $db->query("ALTER TABLE game_settings ADD COLUMN {$col} TEXT NULL");
+        }
+        $db->table('game_settings')->insert([
+            'setting_key' => 'quests.branching_enabled', 'category' => 'world', 'value_type' => 'bool', 'value_bool' => 0,
+            'rationale_text' => 'старое: Ship dormant', 'effect_text' => 'старое', 'above_effect_text' => 'старое', 'below_effect_text' => 'старое',
+        ]);
+
+        $m = $this->runForksTipMigration();
+        $m->up();
+        $m->up();
+
+        $this->assertSame(1, $db->table('game_tips')->where('title_en', 'QuestForks')->countAllResults());
+        $row = $db->table('game_settings')->where('setting_key', 'quests.branching_enabled')->get()->getRowArray();
+        $this->assertIsArray($row);
+        foreach (\App\Database\Migrations\SeedQuestForksTip::SETTING_TEXTS as $col => $text) {
+            $this->assertSame($text, $row[$col], "{$col} не переписан");
+        }
+        $this->assertSame(0, (int) $row['value_bool'], 'Миграция не включает флаг — включение отдельным шагом в админке.');
+
+        $m->down();
+        $this->assertSame(0, $db->table('game_tips')->where('title_en', 'QuestForks')->countAllResults());
+        $row = $db->table('game_settings')->where('setting_key', 'quests.branching_enabled')->get()->getRowArray();
+        $this->assertIsArray($row);
+        $this->assertStringContainsString('Ship dormant', (string) $row['rationale_text'], 'down() возвращает исходные тексты W11.');
+    }
+
     /** Фильтр по флагу не теряет советы без title_en (NULL NOT IN … = NULL в SQL). */
     public function testTipWithoutTitleEnStillPickedWhileFlagOff(): void
     {
