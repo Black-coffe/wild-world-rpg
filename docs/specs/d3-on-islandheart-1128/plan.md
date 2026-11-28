@@ -104,13 +104,18 @@ both forks and the Heart. Switch-on: `max_spawns`=1, preprod first with Tier-3 i
     `app/Services/World/MoveService.php` (`strategicEvent()`), `app/TaskHandlers/Objects/StrategicLootHandler.php`
     (delegates to the shared helper), `tests/database/IslandHeartChainTest.php`; vault notes for those three.
     New test file for the generator: `tests/database/IslandHeartRespawnTest.php`.
-- [ ] S3 Rewards 22,500 and honest admin texts - asks: 1, 4
+- [x] S3 Rewards 22,500 and honest admin texts - asks: 1, 4
   - files: new migration `<date>_IslandHeartRewardsAndTexts.php` (prefix later than 2027-01-07-100000), test; grep of
     `app/`, quest descriptions in seeds, `GAME_DESCRIPTION.md`, vault lore for the old amounts (5 000 / 8 000 / 12 000 /
     20 000 / 45 000) and «+500» near the Heart — each hit fixed in the same migration or doc
   - test first: after `up()` the six rewards equal the new values and the setting texts no longer contain «+500»;
     `up()` twice changes nothing; `down()` restores. This fails today because the migration does not exist.
   - check: the new test + `php -l`
+  - built: `2027-01-08-100000_IslandHeartRewardsAndTexts.php`, test `tests/database/IslandHeartRewardsAndTextsMigrationTest.php`.
+    Grep hits: the two W13 seed docblocks got a pointer to the new migration (seed values unchanged, so the new
+    migration matches them on a fresh DB); vault `tech-writing/handlers/StrategicLootHandler.md` got the 22,500 and
+    the «no faction +500» line. `GAME_DESCRIPTION.md` and `lore/quests` hold no old amounts. ADR-067:187-202 still
+    says 5k/8k/12k/20k — left to S4's ADR-067 amendment.
 - [ ] S4 Guide, tip, canon, announcement - asks: 4, 5, 6
   - files: `app/Services/Onboarding/GuideCatalog.php`, `app/Services/Player/TipService.php`, new tip migration,
     `GAME_DESCRIPTION.md`, vault lore + ADR-067 amendment, `docs/specs/d3-on-islandheart-1128/announcement.md`, guide/tip tests
@@ -119,7 +124,7 @@ both forks and the Heart. Switch-on: `max_spawns`=1, preprod first with Tier-3 i
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Onboarding tests/database/TipServiceTest.php` + `php scripts/defects-bot-lexicon-check.php`
 
 ## Test command
-`vendor/bin/phpunit --no-coverage --no-progress tests/database/IslandHeartChainTest.php tests/database/IslandHeartRespawnTest.php tests/database/StrategicObjectSpawnTest.php tests/database/MoveServiceTest.php tests/database/MarchServiceTest.php tests/database/QuestChainServiceTest.php tests/database/StrategicLootHandlerEntityContractTest.php tests/unit/Endgame tests/unit/Services/Onboarding tests/database/TipServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php`
+`vendor/bin/phpunit --no-coverage --no-progress tests/database/IslandHeartChainTest.php tests/database/IslandHeartRespawnTest.php tests/database/IslandHeartRewardsAndTextsMigrationTest.php tests/database/StrategicObjectSpawnTest.php tests/database/MoveServiceTest.php tests/database/MarchServiceTest.php tests/database/QuestChainServiceTest.php tests/database/StrategicLootHandlerEntityContractTest.php tests/unit/Endgame tests/unit/Services/Onboarding tests/database/TipServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php`
 
 Cross-check (Sonnet, 2026-11-28): under-level looting would burn the only Heart for 48 h → search blocked below L20;
 finale double-confirm test; grep old amounts; tech-writing for S2/S3; parity before smoke; under-level case on
