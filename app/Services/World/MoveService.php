@@ -407,9 +407,9 @@ class MoveService
         }
 
         // ADR-129 — активный strategic-объект: одиночный шаг discovery не запускает, нужна кнопка.
-        $stratName = (new StrategicObjectService())->nameOnCell($cell);
-        if ($stratName !== null) {
-            $events[] = self::event('strategic', "Здесь объект: {$stratName}.", '🔍 Обыскать: ' . $stratName, 'strategicSearch');
+        $strategic = $this->strategicEvent($characterId, $cell);
+        if ($strategic !== null) {
+            $events[] = $strategic;
         }
 
         // W2 (ADR-058) дрон-разведчик; W3b (ADR-060) карго-дрон всегда виден (active или lock) + склад.
@@ -431,6 +431,25 @@ class MoveService
         }
 
         return [$events, $nodeSighted];
+    }
+
+    /**
+     * ADR-129 — активный strategic-объект на клетке: кнопка «🔍 Обыскать» (одиночный шаг discovery не запускает).
+     * d3-on-islandheart-1128 S2: ниже порога — «🔒 <имя> (нужно: N уровень)» из того же хелпера, что и
+     * проверка поиска; тап ведёт туда же и отвечает строкой отказа с причиной.
+     *
+     * @return Event|null
+     */
+    protected function strategicEvent(int $characterId, int $cell): ?array
+    {
+        $service = new StrategicObjectService();
+        $object  = $service->activeStrategicOnCell($cell);
+        if ($object === null) {
+            return null;
+        }
+        $stratName = is_string($object['name'] ?? null) && $object['name'] !== '' ? $object['name'] : 'Объект';
+
+        return self::event('strategic', "Здесь объект: {$stratName}.", $service->searchButtonLabel($object, $characterId), 'strategicSearch');
     }
 
     /**

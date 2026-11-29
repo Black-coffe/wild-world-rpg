@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\World;
 
 use App\TaskHandlers\Other\WorldObjectGeneratorHandler;
+use CodeIgniter\Database\BaseResult;
 use Config\Database;
 use Throwable;
 
@@ -23,6 +24,24 @@ use Throwable;
  */
 final class StrategicObjectService
 {
+    /**
+     * d3-on-islandheart-1128 S1 — объекты, поиск которых закрыт ниже `min_level` их корневого квеста
+     * `StrategicCapture<name_en>`. Только «Сердце острова»: оно одно в мире и уходит на 48 ч, поэтому
+     * низкоуровневый игрок не должен его сжечь. Остальные стратегические объекты — без гейта.
+     *
+     * @var list<string>
+     */
+    public const LEVEL_GATED = ['IslandHeart'];
+
+    /**
+     * d3-on-islandheart-1128, ревью раунд 2 — объекты, которые персонаж находит один раз: после завершённого
+     * корневого шага `StrategicCapture<name_en>` поиск отказывает, строка остаётся `active` для тех, кто ещё не
+     * нашёл. Только «Сердце острова» (одно в мире, 48 ч); Бункер и остальные повторно лутаются, как раньше.
+     *
+     * @var list<string>
+     */
+    public const ONCE_PER_CHARACTER = ['IslandHeart'];
+
     /**
      * Активный strategic-объект на клетке (cell_number) или null.
      *
@@ -67,5 +86,88 @@ final class StrategicObjectService
         $name = $row['name'] ?? null;
 
         return is_string($name) && $name !== '' ? $name : 'Объект';
+    }
+
+    /**
+     * d3-on-islandheart-1128 S1/S2 — единственный источник порога поиска: его читают и проверка
+     * ({@see \App\TaskHandlers\Objects\StrategicLootHandler}), и кнопка экрана шага ({@see searchButtonLabel()}).
+     * Порог — `min_level` строки корневого квеста (не константа), уровень — свежий из БД
+     * (`$knownLevel` — запасной, если строки персонажа нет).
+     *
+     * @param array<string, mixed> $object строка объекта (нужен `name_en`)
+     * @return array{min_level: int, level: int}|null null — поиск открыт
+     */
+    public function levelLock(array $object, int $characterId, int $knownLevel = 0): ?array
+    {
+        $nameEn = is_string($object['name_en'] ?? null) ? $object['name_en'] : '';
+        if (! in_array($nameEn, self::LEVEL_GATED, true)) {
+            return null;
+        }
+
+        $db     = Database::connect();
+        $result = $db->table('quests')->select('min_level')->where('title_en', 'StrategicCapture' . $nameEn)->get(1);
+        $quest  = $result instanceof BaseResult ? $result->getRowArray() : null;
+        $minLevel = is_array($quest) && is_numeric($quest['min_level'] ?? null) ? (int) $quest['min_level'] : 0;
+        if ($minLevel <= 0) {
+            return null;
+        }
+
+        $level  = $knownLevel;
+        $result = $db->table('characters')->select('level')->where('id', $characterId)->get(1);
+        $row    = $result instanceof BaseResult ? $result->getRowArray() : null;
+        if (is_array($row) && is_numeric($row['level'] ?? null)) {
+            $level = (int) $row['level'];
+        }
+
+        return $level < $minLevel ? ['min_level' => $minLevel, 'level' => $level] : null;
+    }
+
+    /**
+     * Ревью раунд 2 — единственный источник «уже нашёл»: его читают и поиск
+     * ({@see \App\TaskHandlers\Objects\StrategicLootHandler}), и кнопка экрана шага ({@see searchButtonLabel()}).
+     * Только для {@see ONCE_PER_CHARACTER}; открытый (не завершённый) корневой шаг — ещё не находка.
+     *
+     * @param array<string, mixed> $object строка объекта (нужен `name_en`)
+     */
+    public function alreadyFoundBy(array $object, int $characterId): bool
+    {
+        $nameEn = is_string($object['name_en'] ?? null) ? $object['name_en'] : '';
+        if ($characterId <= 0 || ! in_array($nameEn, self::ONCE_PER_CHARACTER, true)) {
+            return false;
+        }
+
+        $db     = Database::connect();
+        $result = $db->table('quests')->select('id')->where('title_en', 'StrategicCapture' . $nameEn)->get(1);
+        $quest  = $result instanceof BaseResult ? $result->getRowArray() : null;
+        $questId = is_array($quest) && is_numeric($quest['id'] ?? null) ? (int) $quest['id'] : 0;
+        if ($questId === 0) {
+            return false;
+        }
+
+        return $db->table('quest_steps')
+            ->where('quest_id', $questId)
+            ->where('character_id', $characterId)
+            ->where('is_completed', 1)
+            ->countAllResults() > 0;
+    }
+
+    /**
+     * Подпись кнопки объекта на экране шага: «🔍 Обыскать: <имя>»; повторному находчику —
+     * «✅ <имя> (ты уже открыл)»; ниже порога — «🔒 <имя> (нужно: N уровень)». Порог и отказ видны до
+     * действия (`.claude/rules/player-text.md`), тот же callback отвечает строкой причины.
+     *
+     * @param array<string, mixed> $object строка из {@see activeStrategicOnCell()}
+     */
+    public function searchButtonLabel(array $object, int $characterId): string
+    {
+        $name = is_string($object['name'] ?? null) && $object['name'] !== '' ? $object['name'] : 'Объект';
+        if ($this->alreadyFoundBy($object, $characterId)) {
+            return "✅ {$name} (ты уже открыл)";
+        }
+        $lock = $this->levelLock($object, $characterId);
+
+        return $lock === null
+            ? '🔍 Обыскать: ' . $name
+            : "🔒 {$name} (нужно: {$lock['min_level']} уровень)";
     }
 }

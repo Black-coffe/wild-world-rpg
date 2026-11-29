@@ -16,6 +16,9 @@ use CodeIgniter\Database\Migration;
  * (status='active'), но генератор не спавнит (0 < 0 → skip) → discovery невозможна →
  * островная арка-капстон не запускается. Активация в конце ROADMAP: флип >0 + branching ON.
  * Idempotent.
+ *
+ * Тексты ниже обещали «Discovery → +500», которых код не платит: их переписывает миграция
+ * 2027-01-08-100000_IslandHeartRewardsAndTexts (d3-on-islandheart-1128: порог 20 уровня, возврат через 48 ч).
  */
 class W13SeedIslandHeartSpawnGameSettings extends Migration
 {

@@ -28,7 +28,8 @@ use Throwable;
  * «Пропадает, когда первый добрался» достаётся бесплатно: лутнувший помечает
  * инстанс `status='cleared'` ({@see \App\TaskHandlers\Objects\StrategicLootHandler}),
  * генератор затем удаляет cleared → скан видит только 'active' → сигнал гаснет
- * для всех. Чистая ИНФОРМАЦИЯ, боевого/балансового эффекта НЕТ. Весь вызов в
+ * для всех. Исключение — «Сердце острова» ({@see StrategicObjectService::ONCE_PER_CHARACTER}):
+ * оно остаётся `active`, и сигнал гаснет только для того, кто его уже нашёл. Чистая ИНФОРМАЦИЯ, боевого/балансового эффекта НЕТ. Весь вызов в
  * try/catch (caller) — поход не падает. Killswitch `world.signal.enabled`.
  *
  * media-off native: только текст (без фото), сообщение самодостаточно (объект +
@@ -86,7 +87,7 @@ class ObjectSignalService
         }
         $cooldown = $this->intSetting('world.signal.cooldown_sec', 600);
 
-        $nearest = $this->nearestActiveStrategic($newX, $newY, $range);
+        $nearest = $this->nearestActiveStrategic($moverId, $newX, $newY, $range);
         if ($nearest === null) {
             return 0;
         }
@@ -107,15 +108,19 @@ class ObjectSignalService
 
     /**
      * Ближайший active strategic-объект в bounding box + Евклидов фильтр.
+     * Пропускает объекты, которые `$moverId` уже нашёл
+     * ({@see StrategicObjectService::alreadyFoundBy()}, d3-on-islandheart-1128 ревью раунд 2): «Сердце»
+     * остаётся `active` для остальных, а повторному находчику поиск откажет — сигнал к нему не идёт и не
+     * заслоняет более дальний объект, который игрок обыскать может.
      *
      * @return array{instance_id:int,name:string,dx:int,dy:int,dist:int}|null
      */
-    private function nearestActiveStrategic(int $x, int $y, int $range): ?array
+    private function nearestActiveStrategic(int $moverId, int $x, int $y, int $range): ?array
     {
         try {
             $db    = Database::connect();
             $query = $db->table('biome_world_object_map bwom')
-                ->select('bwom.id AS instance_id, wo.name, m.coordinate_x, m.coordinate_y')
+                ->select('bwom.id AS instance_id, wo.name, wo.name_en, m.coordinate_x, m.coordinate_y')
                 ->join('world_objects wo', 'wo.id = bwom.world_object_id')
                 ->join('map m', 'm.id = bwom.map_id')
                 ->where('bwom.status', 'active')
@@ -135,7 +140,10 @@ class ObjectSignalService
             return null;
         }
 
-        $rangeSq = $range * $range;
+        $rangeSq   = $range * $range;
+        $strategic = new StrategicObjectService();
+        /** @var array<string,bool> $foundByName кэш «уже нашёл» по name_en на этот скан */
+        $foundByName = [];
         /** @var array{instance_id:int,name:string,dx:int,dy:int,distSq:int}|null $best */
         $best = null;
         foreach ($list as $r) {
@@ -149,6 +157,18 @@ class ObjectSignalService
             }
             if ($distSq > $rangeSq) {
                 continue; // вне Евклидова радиуса
+            }
+            $nameEn = is_string($r['name_en'] ?? null) ? $r['name_en'] : '';
+            if (! isset($foundByName[$nameEn])) {
+                try {
+                    $foundByName[$nameEn] = $strategic->alreadyFoundBy(['name_en' => $nameEn], $moverId);
+                } catch (Throwable $e) {
+                    log_message('error', '[ObjectSignalService] alreadyFoundBy failed: ' . $e->getMessage());
+                    $foundByName[$nameEn] = false; // сигнал — только информация; при сбое ведём себя как раньше
+                }
+            }
+            if ($foundByName[$nameEn]) {
+                continue; // уже нашёл: поиск откажет, сигнал не нужен
             }
             if ($best === null || $distSq < $best['distSq']) {
                 $best = [

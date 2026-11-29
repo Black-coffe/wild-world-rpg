@@ -138,6 +138,11 @@
   золота за цепочку уйдут в основном ветеранам — сумма или ограничение до флипа, гейт L20 на открытии, баг лута H6;
   (3) `caravan.bundle_chance` — проверка арбитража пачки против выкупа банка (ADR-157, F15), тест ветки крона, совет;
   (4) `returnability.streak.milestones_enabled` — guide и совет (ADR-132 Ф4), SELECT числа и суммы ретро-выдачи до флипа.
+- **D-RESPAWN** · Tier 1 · Очищенные стратегические объекты (`Bunker`, `Technopark`, `GhostCity`, `IslandFarm`) и
+  остальные объекты генератора возвращаются через минуту: `WorldObjectGeneratorHandler::handle()` удаляет каждую
+  `cleared`-строку каждый прогон и не читает `world_objects.respawn_time` (по сидам 24 / 36 / 18 / 18 ч). Срок соблюдается только у
+  «Сердца острова» (`RESPAWN_HONOURED`, `d3-on-islandheart-1128` S2). Решить: распространить срок на остальные или
+  убрать обещание срока из текстов.
 - **D3-DEL** · Tier 1 · Удалить ключи без пользы: `oracle.house_seed_enabled` (код не читает) и
   `craft.shortfall_buy.profit_gate_enabled` с веткой `CraftShortfallBuyService.php:155-162` (у ~70 из 105 предметов нет
   цены — включение ломает «Докупить и собрать»).

@@ -27,6 +27,7 @@ final class ObjectSignalServiceTest extends CIUnitTestCase
     private int $bunkerId    = 0;
     private int $ghostCityId = 0;
     private int $toolkitId   = 0;
+    private int $heartId     = 0;
 
     protected function setUp(): void
     {
@@ -34,7 +35,7 @@ final class ObjectSignalServiceTest extends CIUnitTestCase
         $this->cleanCache();
 
         $db = Database::connect('tests');
-        foreach (['biome_world_object_map', 'world_objects', 'map', 'game_settings'] as $t) {
+        foreach (['biome_world_object_map', 'world_objects', 'map', 'game_settings', 'quests', 'quest_steps'] as $t) {
             $db->query("DROP TABLE IF EXISTS {$t}");
         }
 
@@ -62,6 +63,18 @@ final class ObjectSignalServiceTest extends CIUnitTestCase
                 hard_min VARCHAR(32) NULL, hard_max VARCHAR(32) NULL
             )');
 
+        $db->query('
+            CREATE TABLE quests (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                title_en VARCHAR(255) NULL, min_level INT NULL
+            )');
+        $db->query('
+            CREATE TABLE quest_steps (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                quest_id INT NOT NULL, character_id INT NOT NULL, is_completed TINYINT NOT NULL DEFAULT 0,
+                UNIQUE KEY uq_quest_char (quest_id, character_id)
+            )');
+
         // strategic + один обычный (не-strategic)
         $db->table('world_objects')->insert(['name' => 'Бункер', 'name_en' => 'Bunker', 'status' => 'active']);
         $this->bunkerId = (int) $db->insertID();
@@ -69,6 +82,8 @@ final class ObjectSignalServiceTest extends CIUnitTestCase
         $this->ghostCityId = (int) $db->insertID();
         $db->table('world_objects')->insert(['name' => 'Набор инструментов', 'name_en' => 'Toolkit', 'status' => 'active']);
         $this->toolkitId = (int) $db->insertID();
+        $db->table('world_objects')->insert(['name' => 'Сердце острова', 'name_en' => 'IslandHeart', 'status' => 'active']);
+        $this->heartId = (int) $db->insertID();
 
         foreach ([
             ['world.signal.enabled', 'bool', ['value_bool' => 1]],
@@ -85,7 +100,7 @@ final class ObjectSignalServiceTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         $db = Database::connect('tests');
-        foreach (['biome_world_object_map', 'world_objects', 'map', 'game_settings'] as $t) {
+        foreach (['biome_world_object_map', 'world_objects', 'map', 'game_settings', 'quests', 'quest_steps'] as $t) {
             $db->query("DROP TABLE IF EXISTS {$t}");
         }
         $this->cleanCache();
@@ -198,6 +213,53 @@ final class ObjectSignalServiceTest extends CIUnitTestCase
         $this->assertSame(1, $svc->signalNearbyObjects(1, 5, 5));
         // Повтор по той же паре (player 1, этот инстанс) — на кулдауне.
         $this->assertSame(0, $svc->signalNearbyObjects(1, 5, 5));
+    }
+
+    /**
+     * d3-on-islandheart-1128, ревью раунд 2 — «Сердце» остаётся `active` для тех, кто его ещё не нашёл;
+     * повторному находчику сигнал к нему не идёт (поиск ему откажет).
+     */
+    public function testRepeatFinderGetsNoSignalToHeart(): void
+    {
+        $this->seedHeartFoundBy(1);
+        $this->placeObject($this->heartId, 8, 5);
+
+        $svc = $this->service();
+        $this->assertSame(0, $svc->signalNearbyObjects(1, 5, 5));
+        $this->assertSame([], $svc->signals);
+    }
+
+    public function testRepeatFinderSignalPointsToFartherSearchableObject(): void
+    {
+        $this->seedHeartFoundBy(1);
+        $this->placeObject($this->heartId, 8, 5);      // dist=3, но уже найдено
+        $this->placeObject($this->ghostCityId, 5, 11); // dist=6 ← обыскать можно
+
+        $svc = $this->service();
+        $this->assertSame(1, $svc->signalNearbyObjects(1, 5, 5));
+        $this->assertSame('Город-призрак', $svc->signals[0]['name']);
+        $this->assertSame(6, $svc->signals[0]['dist']);
+    }
+
+    public function testFirstFinderStillGetsSignalToHeart(): void
+    {
+        $this->seedHeartFoundBy(1);
+        $this->placeObject($this->heartId, 8, 5);
+
+        $svc = $this->service();
+        $this->assertSame(1, $svc->signalNearbyObjects(2, 5, 5)); // персонаж 2 Сердце не находил
+        $this->assertSame('Сердце острова', $svc->signals[0]['name']);
+    }
+
+    /** Корневой квест «Сердца» и завершённый шаг персонажа $characterId. */
+    private function seedHeartFoundBy(int $characterId): void
+    {
+        $db = Database::connect('tests');
+        $db->table('quests')->insert(['title_en' => 'StrategicCaptureIslandHeart', 'min_level' => 20]);
+        $questId = (int) $db->insertID();
+        $db->table('quest_steps')->insert([
+            'quest_id' => $questId, 'character_id' => $characterId, 'is_completed' => 1,
+        ]);
     }
 
     public function testCompassAllDirections(): void
