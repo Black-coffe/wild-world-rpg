@@ -131,7 +131,11 @@ both forks and the Heart. Switch-on: `max_spawns`=1, preprod first with Tier-3 i
     `TipService.md` (tech-writing rule: both services changed).
 
 ## Test command
-`vendor/bin/phpunit --no-coverage --no-progress tests/database/IslandHeartChainTest.php tests/database/IslandHeartRespawnTest.php tests/database/IslandHeartRewardsAndTextsMigrationTest.php tests/database/StrategicObjectSpawnTest.php tests/database/MoveServiceTest.php tests/database/MarchServiceTest.php tests/database/QuestChainServiceTest.php tests/database/StrategicLootHandlerEntityContractTest.php tests/unit/Endgame tests/unit/Services/Onboarding tests/database/TipServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php`
+`vendor/bin/phpunit --no-coverage --no-progress tests/database/IslandHeartChainTest.php tests/database/IslandHeartRespawnTest.php tests/database/IslandHeartRewardsAndTextsMigrationTest.php tests/database/StrategicObjectSpawnTest.php tests/database/MoveServiceTest.php tests/database/MarchServiceTest.php tests/database/QuestChainServiceTest.php tests/database/StrategicLootHandlerEntityContractTest.php tests/unit/Endgame tests/unit/Services/Onboarding tests/database/TipServiceTest.php tests/database/PlayViewControllerTest.php tests/database/DeedsBotParityTest.php tests/database/ObjectSignalServiceTest.php`
+
+Review round 2 fix: the radio signal skips a Heart the mover already found (`ObjectSignalService` reads
+`StrategicObjectService::alreadyFoundBy()`), so it points to the next searchable object; `ObjectSignalServiceTest`
+added to the command above.
 
 Cross-check (Sonnet, 2026-11-28): under-level looting would burn the only Heart for 48 h → search blocked below L20;
 finale double-confirm test; grep old amounts; tech-writing for S2/S3; parity before smoke; under-level case on
