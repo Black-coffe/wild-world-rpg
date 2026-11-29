@@ -1,4 +1,5 @@
 # D3-ON #2: turn on «Сердце острова» (W13) (plan)
+**Shipped:** 2026-11-29, 7014d246
 **Brief:** [brief.md](brief.md) · **Branch:** `vulyk/d3-on-islandheart-1128` · **Approved:** «Approve (Recommended)», 2026-11-28
 
 ## Goal
