@@ -44,3 +44,24 @@ F1: fixed - row claimed with `transitionIfCurrent` (`active` → `cleared`) befo
 F2: fixed - completed root step → refused before loot, row stays `active`, button "✅ Сердце острова (ты уже открыл)" (StrategicLootHandler.php:79-85, StrategicObjectService.php:132-152, 161-166); IslandHeartChainTest.php:441, 459
 
 Owner: one more round - "One more round (Recommended)", 2026-11-29
+
+## Round 3 - 2026-11-29 - head 6c5977de81eadac4b0393038bcdeb08b339431e0
+
+VERDICT: PASS
+TESTS: <14 dispatched paths> -> pass, 460 tests, 5772 assertions, 0 failures (1 PHPUnit deprecation notice)
+
+## Asks
+1. delivered: 22,500 total; rows change only if they hold the seed amount (migration :32-39, 79-91)
+2. delivered: spawn when `max_spawns` > 0; L20 gate from the root quest's `min_level`, refused before loot (StrategicObjectService.php:100-123, StrategicLootHandler.php:87-92); lock button from the same helper (MoveService.php:443-453)
+2a. delivered: cleared Heart keeps its slot until `respawn_time` (WorldObjectGeneratorHandler.php:91-108, 163-174)
+2b. delivered: conditional `active` → `cleared` claim before loot; gold only when the step write lands, one transaction (StrategicLootHandler.php:152-177, 380-424)
+3. delivered: chain pays each step once and the finale once (IslandHeartChainTest.php:489)
+4. delivered: no «+500»; texts state what the code pays; guide and tip without numbers; canon matches (GAME_DESCRIPTION.md:447-472)
+5. delivered: guide `heart` and tip `IslandHeart` hidden while `max_spawns` = 0
+6. partly: code side holds; preprod Tier-3, prod flip and the announcement are post-merge steps
+
+## Findings
+(none)
+
+## Past findings (round 2 and later)
+F1: fixed - `nearestActiveStrategic()` skips objects `alreadyFoundBy()` the mover (ObjectSignalService.php:161-172); ObjectSignalServiceTest.php:222-251
