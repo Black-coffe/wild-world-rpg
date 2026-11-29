@@ -33,3 +33,5 @@ Announcement of forks (D3-ON.1, held) goes out together with this one.
 5. `/guide` and tip verdicts; canon and lore describe «Сердце острова» as live.
 6. Flip order as D3-ON.1: preprod first with Tier-3 in both clients, then prod via the admin panel on the owner's
    word; the forks announcement plus an «Сердце острова» line is shown to the owner before sending.
+
+- 2026-11-29, rollout: «Merge and roll out (Recommended)».
