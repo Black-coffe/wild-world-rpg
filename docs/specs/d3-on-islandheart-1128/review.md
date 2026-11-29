@@ -42,3 +42,5 @@ TESTS: <13 paths from dispatch> -> pass, 448 tests, 5740 assertions, 0 failures 
 ## Past findings (round 2 and later)
 F1: fixed - row claimed with `transitionIfCurrent` (`active` → `cleared`) before stats and loot; loser gets "уже обыскали" (StrategicLootHandler.php:113-116, 152-177); IslandHeartChainTest.php:418
 F2: fixed - completed root step → refused before loot, row stays `active`, button "✅ Сердце острова (ты уже открыл)" (StrategicLootHandler.php:79-85, StrategicObjectService.php:132-152, 161-166); IslandHeartChainTest.php:441, 459
+
+Owner: one more round - "One more round (Recommended)", 2026-11-29
