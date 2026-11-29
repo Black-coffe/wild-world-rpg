@@ -82,6 +82,8 @@ final class IslandHeartThreeSpawnsTextsMigrationTest extends CIUnitTestCase
         $row = $db->table('game_settings')->where('setting_key', IslandHeartThreeSpawnsTexts::SETTING_KEY)->get()->getRowArray();
         $this->assertIsArray($row);
         $this->assertSame('1', $row['recommended_max']);
+        $this->assertSame(IslandHeartThreeSpawnsTexts::OLD_TEXTS['rationale_text'], $row['rationale_text']);
+        $this->assertSame(IslandHeartThreeSpawnsTexts::OLD_TEXTS['above_effect_text'], $row['above_effect_text']);
     }
 
     private function dropTables(): void

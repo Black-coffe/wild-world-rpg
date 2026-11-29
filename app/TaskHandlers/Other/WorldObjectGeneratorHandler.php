@@ -53,7 +53,7 @@ class WorldObjectGeneratorHandler extends BaseTaskHandler
     /**
      * d3-on-islandheart-1128 S2 — объекты, чья очищенная строка ждёт `world_objects.respawn_time` часов
      * от `updated_at` (момент очистки, модель пишет его в `updateStatus`), а не удаляется каждый прогон.
-     * Только «Сердце острова» (решение владельца): оно одно в мире и редкое. Остальные — как раньше.
+     * Только «Сердце острова» (решение владельца): оно редкое (`max_spawns`). Остальные — как раньше.
      *
      * @var list<string>
      */
