@@ -1,5 +1,5 @@
 # Robot explorer: distance cost for a far coordinates launch (plan)
-**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/robot-range-cost-1202` · **Approved:** no
+**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/robot-range-cost-1202` · **Approved:** «Одобряю (Рекомендую)», 2026-12-02
 
 ## Goal
 Today `/startrobotexplorer x=..,y=..` (StartrobotexplorerCommand) launches at once from base or comm-tower coverage
