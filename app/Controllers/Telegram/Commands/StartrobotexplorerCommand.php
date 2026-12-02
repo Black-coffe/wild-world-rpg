@@ -2,32 +2,28 @@
 
 namespace App\Controllers\Telegram\Commands;
 
-use App\Models\BuildingModel;
-use App\Models\CharacterBuildingModel;
+use App\Controllers\Telegram\Commands\Actions\Camp\Buildings\Robots\RobotRangeLaunchAction;
 use App\Models\CharacterModel;
-use App\Models\CharacterTaskModel;
-use App\Models\CraftedItemsLogModel;
-use App\Models\CraftedItemsModel;
-use App\Models\TaskModel;
 use App\Models\TelegramUserModel;
-use DateInterval;
-use DateTime;
 use Longman\TelegramBot\Commands\UserCommand;
 use Longman\TelegramBot\Entities\ServerResponse;
 use App\Services\Telegram\Request;
 use CodeIgniter\Log\Logger;
 use Config\Services;
 
-// Подключаем наши сервисы:
-use App\Services\Bases\BaseCheckService;
-use App\Services\Coverage\CommunicationTowerCoverageService;
-
+/**
+ * `/startrobotexplorer x=..,y=..` — запуск робота-исследователя по координатам.
+ *
+ * robot-range-cost-1202: команда больше не запускает сразу. Она показывает превью (расстояние от клетки игрока,
+ * сколько заряда съест дорога, «в пути X ч, на месте Y ч», «откроет ≈M из N») с кнопками «✅ Запустить» /
+ * «✖️ Отмена»; дальше `robots.exploration.range_max` — отказ. Запуск — RobotRangeLaunchAction (callback `robotRangeGo`).
+ */
 class StartrobotexplorerCommand extends UserCommand
 {
     protected $name = 'startrobotexplorer';
     protected $description = 'Start robot exploration with given coordinates.';
     protected $usage = '/startrobotexplorer x=100,y=500';
-    protected $version = '1.1.0';
+    protected $version = '1.2.0';
 
     /**
      * @var string
@@ -102,235 +98,31 @@ class StartrobotexplorerCommand extends UserCommand
             $this->logger->error("Персонаж для пользователя Telegram с ID: {$userId} не найден.");
             return $this->sendMessage($chatId, "У вас нет персонажа. Сначала используйте /start, чтобы его создать.");
         }
-        $characterId = $character['id'];
-        $this->logger->debug("Найден персонаж: " . print_r($character, true));
+        $characterId = is_numeric($character['id'] ?? null) ? (int) $character['id'] : 0;
+        $this->logger->debug("Найден персонаж ID={$characterId}");
 
-        // --- NEW PART: проверяем, есть ли база и «дистанционный» доступ, если не на базе ---
-        $baseCheckService = new BaseCheckService();
-        $baseStatus       = $baseCheckService->checkBaseStatus($characterId);
+        // 6) robot-range-cost-1202: проверки (база/вышка, слот, мастерская, робот, прочность) и цена дальности —
+        //    в RobotRangeLaunchAction::plan(), общем с подтверждением. Команда ничего не тратит: превью с
+        //    кнопками «✅ Запустить» / «✖️ Отмена» или отказ дальше range_max.
+        $plan = RobotRangeLaunchAction::plan($characterId, $x, $y);
 
-        if (!$baseStatus['hasBase']) {
-            // Если базы нет, прерываем
-            return $this->sendMessage(
-                $chatId,
-                "У тебя нет базы! Нельзя запустить робота-исследователя, пока не построишь базу."
-            );
+        if ($plan['status'] === 'error') {
+            $this->logger->debug("Запуск по координатам отклонён: {$plan['reason']}");
+            return $this->sendMessage($chatId, $plan['text']);
+        }
+        if ($plan['status'] === 'too_far') {
+            $this->logger->debug("Точка слишком далеко: d={$plan['distance']} > {$plan['rangeMax']}");
+            return $this->sendMessage($chatId, $plan['text']);
         }
 
-        // Если игрок не на базе, проверяем покрытие вышки связи
-        if (!$baseStatus['isOnBase']) {
-            $coverageService = new CommunicationTowerCoverageService();
-            $coverageResult  = $coverageService->checkCoverage($characterId);
-
-            if (!$coverageResult['isCovered']) {
-                // Нет физ. нахождения и нет сигнала вышки
-                return $this->sendMessage(
-                    $chatId,
-                    "Ты не находишься на своей базе, и вышка связи не покрывает твоё текущее положение. "
-                    . "Для запуска робота нужно либо находиться на базе, либо попасть в зону покрытия!"
-                );
-            }
-            // Если покрытие есть — продолжаем
-        }
-        // --- END of base-check logic ---
-
-        // 6) Проверяем наличие задачи "ExploringLocationRobot"
-        $taskModel = new TaskModel();
-        $taskRow   = $taskModel->where('name', 'ExploringLocationRobot')->first();
-        if (!$taskRow) {
-            $this->logger->debug("Задача ExploringLocationRobot не найдена.");
-            return $this->sendMessage($chatId, "Не найдена задача ExploringLocationRobot.");
-        }
-        $taskId = $taskRow['id'];
-        $this->logger->debug("Найдена задача ExploringLocationRobot с ID: {$taskId}");
-
-        // 7) Проверяем, нет ли уже активной задачи
-        $characterTaskModel = new CharacterTaskModel();
-        $existingRobotTask  = $characterTaskModel
-            ->where('character_id', $characterId)
-            ->where('task_id', $taskId)
-            ->where('status', 'in_work')
-            ->first();
-        if ($existingRobotTask) {
-            $this->logger->debug("У персонажа уже есть активная задача ExploringLocationRobot.");
-            return $this->sendMessage(
-                $chatId,
-                "У тебя уже запущен робот-исследователь! Дождись завершения предыдущего."
-            );
-        }
-
-        // 8) Проверяем RoboticsWorkshop
-        $buildingModel       = new BuildingModel();
-        $roboticsWorkshopRow = $buildingModel->where('name_en', 'RoboticsWorkshop')->first();
-        if (!$roboticsWorkshopRow) {
-            $this->logger->debug("Здание RoboticsWorkshop не найдено в справочнике.");
-            return $this->sendMessage($chatId, 'Не найдено здание RoboticsWorkshop в справочнике.');
-        }
-        $roboticsWorkshopId = $roboticsWorkshopRow['id'];
-        $this->logger->debug("Найдено здание RoboticsWorkshop с ID: {$roboticsWorkshopId}");
-
-        $characterBuildingModel = new CharacterBuildingModel();
-        $roboticsWorkshop = $characterBuildingModel
-            ->where('character_id', $characterId)
-            ->where('building_id', $roboticsWorkshopId)
-            ->first();
-        if (!$roboticsWorkshop) {
-            $this->logger->debug("Не найдено здание RoboticsWorkshop у персонажа.");
-            return $this->sendMessage(
-                $chatId,
-                'У тебя нет построенной Мастерской робототехники, нельзя запустить робота-исследователя.'
-            );
-        }
-        $workshopLevel = $roboticsWorkshop['level'] ?? 1;
-        $this->logger->debug("Уровень мастерской: {$workshopLevel}");
-
-        // 9) V18 (ADR-049): резолвим explorer-робота игрока, ПРЕДПОЧИТАЯ T2 Разведчика
-        //    (раньше хардкод ID=81 → coords-таргет был только для T1 и хрупок к id).
-        //    Fresh-model per итерацию — CI4 builder-state quirk (where() не сбрасывается).
-        $craftedItemsLogModel = new CraftedItemsLogModel();
-
-        $robotId       = null;
-        $robotItemData = null;
-        $robotLogEntry = null;
-        foreach (['RobotScout', 'RobotExplorer'] as $robotNameEn) {
-            $robotItem = (new CraftedItemsModel())->where('name_eng', $robotNameEn)->first();
-            if (!is_array($robotItem)) {
-                continue;
-            }
-            $idRaw = $robotItem['id'] ?? null;
-            if (!is_numeric($idRaw)) {
-                continue;
-            }
-            $candidateId = (int) $idRaw;
-            $candidate = (new CraftedItemsLogModel())
-                ->where('character_id', $characterId)
-                ->where('crafted_item_id', $candidateId)
-                ->where('quantity >', 0)
-                ->orderBy('id', 'ASC')
-                ->first();
-            if ($candidate) {
-                $robotId       = $candidateId;
-                $robotItemData = $robotItem;
-                $robotLogEntry = $candidate;
-                break;
-            }
-        }
-
-        if (!$robotLogEntry || !$robotItemData || $robotId === null) {
-            $this->logger->debug('Explorer-роботов (Разведчик/Исследователь) у персонажа нет.');
-            return $this->sendMessage($chatId, "У тебя нет роботов-исследователей. Возможно, они закончились или не были скрафчены.");
-        }
-        $this->logger->debug("Explorer-робот (id={$robotId}): " . print_r($robotLogEntry, true));
-
-        $durRaw         = $robotItemData['durability_count'] ?? null;
-        $baseDurability = is_numeric($durRaw) ? (int) $durRaw : 0;
-        $this->logger->debug("baseDurability робота (ID={$robotId}): {$baseDurability}");
-
-        // Текущее состояние роботов
-        $currentDurability = (int)$robotLogEntry['durability_count'];
-        $currentQuantity   = (int)$robotLogEntry['quantity'];
-
-        // 10) Время работы = 6 ч * уровень мастерской
-        $hoursUntilBreakdown = 6 * $workshopLevel;
-        $this->logger->debug("Время работы робота-исследователя: {$hoursUntilBreakdown} ч.");
-
-        $requiredDurability = $hoursUntilBreakdown;
-
-        // --- ЛОГИКА "ПОПОЛНЕНИЯ" ---
-        while ($currentDurability < $requiredDurability) {
-            if ($currentQuantity > 1) {
-                $this->logger->debug(
-                    "Недостаточно прочности, но есть запасные роботы. Уменьшаем quantity, добавляем baseDurability."
-                );
-                $currentQuantity--;
-                $currentDurability += $baseDurability;
-            } else {
-                // Остался 1 робот
-                $this->logger->debug("Нет запасных роботов, запускаем на текущую прочность = {$currentDurability}.");
-                $requiredDurability = $currentDurability;
-                break;
-            }
-        }
-
-        if ($currentDurability <= 0) {
-            return $this->sendMessage($chatId, "Прочность робота равна 0, запуск невозможен.");
-        }
-
-        // 12) Создаём задачу исследования. s1-atomicity-04 (C2, C6): запись задачи — через ядро
-        //     слота и ДО списания прочности; робот параллелен, но `Refused` не списывает ничего.
-        $startTime = new DateTime();
-        $endTime   = (clone $startTime)->add(new DateInterval('PT' . $hoursUntilBreakdown . 'H'));
-
-        $taskSettings = json_encode([
-            'coordinates'        => ['x' => $x, 'y' => $y],
-            'duration_hours'     => $hoursUntilBreakdown,
-            'exploration_radius' => $workshopLevel,
-            // V18 (ADR-049): робот для tier-aware множителя (T2 Разведчик = больше клеток).
-            'crafted_item_id'    => $robotId,
-        ]);
-
-        $activeTasks = new \App\Services\Tasks\ActiveTasksService();
-        $outcome     = $activeTasks->insertExclusiveTaskRow([
-            'character_id'     => $characterId,
-            'telegram_user_id' => $telegramUser['id'],
-            'task_id'          => $taskId,
-            'start_time'       => $startTime->format('Y-m-d H:i:s'),
-            'end_time'         => $endTime->format('Y-m-d H:i:s'),
-            'status'           => 'in_work',
-            'task_settings'    => $taskSettings,
-        ]);
-        if ($outcome !== \App\Services\Db\WriteOutcome::Applied) {
-            return $this->sendMessage($chatId, $activeTasks->slotTakenText((int) $characterId, 'Робот-исследователь'));
-        }
-        $this->logger->debug("Создана задача ExploringLocationRobot для персонажа ID={$characterId}");
-
-        // Списываем
-        $newDurability = $currentDurability - $requiredDurability;
-
-        if ($newDurability <= 0) {
-            $currentQuantity--;
-            if ($currentQuantity <= 0) {
-                $craftedItemsLogModel->delete($robotLogEntry['id']);
-                $this->logger->debug("Все роботы (ID={$robotId}) израсходованы, запись удалена.");
-            } else {
-                $craftedItemsLogModel->update($robotLogEntry['id'], [
-                    'quantity'         => $currentQuantity,
-                    'durability_count' => $baseDurability,
-                ]);
-            }
-        } else {
-            $craftedItemsLogModel->update($robotLogEntry['id'], [
-                'quantity'         => $currentQuantity,
-                'durability_count' => $newDurability,
-            ]);
-        }
-
-        // 13) Подсчитываем остаток роботов
-        $allRobotRows = $craftedItemsLogModel
-            ->where('character_id', $characterId)
-            ->where('crafted_item_id', $robotId)
-            ->findAll();
-
-        $sumQuantity   = 0;
-        $sumDurability = 0;
-        foreach ($allRobotRows as $row) {
-            $sumQuantity   += $row['quantity'];
-            $sumDurability += $row['durability_count'] * $row['quantity'];
-        }
-        $this->logger->debug("Осталось роботов-исследователей: {$sumQuantity}, общая прочность: {$sumDurability}");
-
-        // 14) Ответное сообщение
-        $text = "🚀 *Ты запустил робота-исследователя с указанными координатами!* 🔍\n\n"
-            . "Исследование продлится *{$hoursUntilBreakdown} ч.* (Уровень мастерской: {$workshopLevel}).\n"
-            . "Робот стартует в точке: *X={$x}, Y={$y}*\n\n"
-            . "Если исследование запущено с координатами, робот будет постепенно изучать все ячейки по кругу. 🔄✨\n\n"
-            . "📉 Осталось:\n"
-            . "  — Роботов: *{$sumQuantity}* шт.\n"
-            . "  — Общая прочность: *{$sumDurability}*\n\n"
-            . "🎉 Удачи в освоении новых территорий, отважный искатель приключений! 🗺️🛡️";
-
+        $this->logger->debug("Превью запуска: d={$plan['distance']} share={$plan['share']} open={$plan['open']}/{$plan['planned']}");
         $this->logger->debug('----- КОНЕЦ ОБРАБОТКИ КОМАНДЫ /startrobotexplorer -----');
-        return $this->sendMessage($chatId, $text);
+
+        return $this->sendMessage(
+            $chatId,
+            RobotRangeLaunchAction::previewText($plan),
+            RobotRangeLaunchAction::previewKeyboard($plan['robotId'], $x, $y, $plan['distance'])
+        );
     }
 
     /**
@@ -344,13 +136,20 @@ class StartrobotexplorerCommand extends UserCommand
 
     /**
      * Утилита для отправки текстового сообщения в Telegram
+     *
+     * @param array<string,mixed>|null $keyboard inline-клавиатура (превью запуска)
      */
-    private function sendMessage(int $chatId, string $text): ServerResponse
+    private function sendMessage(int $chatId, string $text, ?array $keyboard = null): ServerResponse
     {
-        return Request::sendMessage([
+        $data = [
             'chat_id'    => $chatId,
             'text'       => $text,
             'parse_mode' => 'Markdown',
-        ]);
+        ];
+        if ($keyboard !== null) {
+            $data['reply_markup'] = json_encode($keyboard);
+        }
+
+        return Request::sendMessage($data);
     }
 }

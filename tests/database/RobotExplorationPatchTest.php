@@ -387,6 +387,32 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         $this->assertStringNotContainsString('Дорога', $text);
     }
 
+    /**
+     * robot-range-cost-1202 ask 10: итог делит срок на дорогу и место — на месте H × share, в пути остальное
+     * (2 ч, доля 0.55 → на месте 1,1 ч, в пути 0,9 ч); клеток — пропорционально часам на месте (100 × 0.55 = 55).
+     */
+    public function testResultSplitsTheRunIntoRoadAndOnSiteHours(): void
+    {
+        $since = $this->lastId();
+        $this->launchWithSettings(['coordinates' => ['x' => 50, 'y' => 50], 'range_distance' => 80, 'range_share' => 0.55], 2);
+
+        $this->assertCount(55, $this->newCells($since));
+        $text = $this->text();
+        $this->assertStringContainsString('в пути *0,9 ч*', $text);
+        $this->assertStringContainsString('на месте *1,1 ч*', $text);
+        $this->assertSame(0, substr_count($text, '*') % 2, "Markdown: чётное число «*».\n{$text}");
+    }
+
+    /** ask 10: запуск в пределах дальности не открывает 0 клеток из-за округления — минимум 1, когда план ≥ 1. */
+    public function testTinyShareStillOpensAtLeastOneCell(): void
+    {
+        $since = $this->lastId();
+        $this->launchWithSettings(['coordinates' => ['x' => 50, 'y' => 50], 'range_distance' => 150, 'range_share' => 0.001], 1);
+
+        $this->assertCount(1, $this->newCells($since), 'план 50 × 0.001 = 0.05 → не 0, а 1');
+        $this->assertStringContainsString('Новых клеток на карте: *1*', $this->text());
+    }
+
     /** Доля вне [0,1] или не число — не раздувает план: 1.7 → 1, мусор → 1. */
     public function testMalformedRangeShareNeverInflatesThePlan(): void
     {

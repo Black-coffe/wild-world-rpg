@@ -101,11 +101,28 @@ final class RobotExplorerPatchGuideTipTest extends CIUnitTestCase
         $this->assertSame(0, substr_count($text, '*') % 2, "Markdown: чётное число «*».\n{$text}");
         $this->assertSame(0, substr_count($text, '_') % 2, "Markdown: чётное число «_».\n{$text}");
 
-        // Клетка не нашлась на карте: текст всё равно про точку запуска, без координат.
+        // robot-range-cost-1202 ask 7: клетка не нашлась на карте → launch_cell не сохранён, и пятно откроется
+        // у клетки игрока в конце разведки. Текст нейтральный: не обещает «точку запуска», без координат.
         $noPoint = StartRobotExplorationAction::launchConfirmationText(null, 6, 1, 1, 5);
-        $this->assertStringContainsString('точки запуска', $noPoint);
+        $this->assertStringNotContainsString('точки запуска', $noPoint);
         $this->assertStringNotContainsString('X=', $noPoint);
+        $this->assertStringContainsString('пятно', $noPoint);
         $this->assertSame(0, substr_count($noPoint, '*') % 2);
+    }
+
+    /** robot-range-cost-1202 ask 7: запуск «вокруг» пишет launch_cell (и X/Y точки) в task_settings. */
+    public function testAroundLaunchSettingsWriteTheLaunchCell(): void
+    {
+        $settings = StartRobotExplorationAction::launchSettings(81, 5123, ['x' => 123, 'y' => 45]);
+        $this->assertSame(81, $settings['crafted_item_id'] ?? null);
+        $this->assertSame(5123, $settings['launch_cell'] ?? null);
+        $this->assertSame(123, $settings['launch_x'] ?? null);
+        $this->assertSame(45, $settings['launch_y'] ?? null);
+
+        // Клетка не нашлась на карте — launch_cell не пишем (completion возьмёт клетку игрока).
+        $none = StartRobotExplorationAction::launchSettings(81, 5123, null);
+        $this->assertSame(81, $none['crafted_item_id'] ?? null);
+        $this->assertArrayNotHasKey('launch_cell', $none);
     }
 
     /** ask 3: экран робота говорит про точку запуска, caption ≤ 1024 даже на больших числах. */

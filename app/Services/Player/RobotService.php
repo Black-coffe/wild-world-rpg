@@ -165,6 +165,60 @@ final class RobotService
         return ! $this->rangeEnabled() || $distance <= $this->rangeMax();
     }
 
+    /**
+     * robot-range-cost-1202 S2: плановое число клеток разведки за $hours часов —
+     * floor(H × (cells_base + (уровень − 1) × cells_per_level)), затем × множитель тира робота.
+     * Один источник для превью запуска и для завершения (CompleteRobotExplorationHandler).
+     */
+    public function explorationPlannedCells(float $hours, int $workshopLevel, ?string $robotNameEn): int
+    {
+        $perHour = $this->explorationCellsBase() + max(0, $workshopLevel - 1) * $this->explorationCellsPerLevel();
+        $cells   = (int) floor(max(0.0, $hours) * $perHour);
+
+        return (int) floor($cells * $this->explorationCellsMultiplierFor($robotNameEn));
+    }
+
+    /**
+     * Клетки после дороги: пропорционально часам на месте — floor(план × доля), но не 0 из-за
+     * округления, когда план ≥ 1 (ask 10). Доля ≥ 1 → полный план.
+     */
+    public function rangeCells(int $planned, float $share): int
+    {
+        if ($planned < 1) {
+            return 0;
+        }
+        if ($share >= 1.0) {
+            return $planned;
+        }
+
+        return max(1, (int) floor($planned * max(0.0, $share)));
+    }
+
+    /**
+     * Срок задачи делится на дорогу и работу на месте: на месте H × доля, в пути остальное.
+     * Срок и прочность не меняются — меняется только, сколько из них робот на месте.
+     *
+     * @return array{road: float, site: float}
+     */
+    public function rangeHours(float $hours, float $share): array
+    {
+        $hours = max(0.0, $hours);
+        $site  = $hours * max(0.0, min(1.0, $share));
+
+        return ['road' => max(0.0, $hours - $site), 'site' => $site];
+    }
+
+    /** Часы для текста игроку: одна десятая, запятая, без «,0» (2,7 · 6). */
+    public static function formatHours(float $hours): string
+    {
+        $rounded = round(max(0.0, $hours), 1);
+        if (abs($rounded - round($rounded)) < 1e-9) {
+            return (string) (int) round($rounded);
+        }
+
+        return str_replace('.', ',', number_format($rounded, 1, '.', ''));
+    }
+
     /** ±N% разброс к итоговому количеству ресурсов добычи. */
     public function gatheringRandomPercent(): int
     {

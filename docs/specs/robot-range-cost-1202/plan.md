@@ -26,7 +26,7 @@ re-validates and stores d/share in task_settings, apply share in CompleteRobotEx
   - test first: share(d) at 0, 10, 11, 80, 150 → 1, 1, ~0.994, ~0.55, 0.10; allowed(151)=false; enabled=false → share 1 and allowed;
     task with stored share 0.5 and N=100 on clean ground opens 50 and the message says the road ate 50%; task without share opens N.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/RobotExplorationPatchTest.php` + the new RobotService test, phpstan, php -l
-- [ ] S2 Preview + confirm flow for the coordinates launch; road/on-site hours; min 1 cell; launch_cell test; neutral wording - asks: 2, 3, 7, 10
+- [x] S2 Preview + confirm flow for the coordinates launch; road/on-site hours; min 1 cell; launch_cell test; neutral wording - asks: 2, 3, 7, 10
   - files: app/Controllers/Telegram/Commands/StartrobotexplorerCommand.php, new confirm action under
     app/Controllers/Telegram/Commands/Actions/Camp/Buildings/Robots/, app/Config/CallbackRoutes.php,
     StartRobotExplorationAction.php (launchSettings builder + neutral null wording),
@@ -36,6 +36,12 @@ re-validates and stores d/share in task_settings, apply share in CompleteRobotEx
     durability unchanged; confirm callback creates the task with d/share in task_settings; confirm re-checks range;
     launchSettings() writes launch_cell; confirmation without launch_cell has no «точки запуска».
   - check: the new test files + `tests/unit/Config` callback-route tests, phpstan
+  - outside: app/Services/Player/RobotService.php — explorationPlannedCells / rangeCells (min 1) / rangeHours /
+    formatHours: one helper for the preview's «≈M из N», «в пути / на месте» and the completion, so the screen and
+    the result cannot drift.
+  - outside: app/Controllers/Telegram/Commands/Actions/Camp/Buildings/Robots/SetCoordinatesRobotExplorerAction.php —
+    its prompt promised «как только отправишь команду, робот будет запущен»; now the command shows a preview first.
+  - outside: phpstan-baseline.neon — the command's launch code moved out, its baseline entries no longer match (shrunk).
 - [ ] S3 Guide line and tip - asks: 8
   - files: app/Services/Onboarding/GuideCatalog.php, app/Database/Migrations/2026-12-02-120100_SeedRobotRangeTip.php, guide/tip test
   - test first: guide section mentions the distance rule; tip seed idempotent.

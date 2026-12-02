@@ -28,8 +28,9 @@ use App\Models\CraftedItemsModel;
  * Старые задачи без launch_cell (или клетка не нашлась на карте) — центр по-прежнему клетка игрока сейчас.
  *
  * robot-range-cost-1202: запуск по дальним координатам хранит в task_settings долю плана
- * (`range_share`) и расстояние (`range_distance`); здесь план режется до floor(план × доля), а итог
- * говорит, сколько заряда съела дорога. Задачи без доли — 1.0 (полный план).
+ * (`range_share`) и расстояние (`range_distance`); здесь план режется до floor(план × доля), но не до 0 (минимум 1 клетка),
+ * а итог говорит, сколько заряда съела дорога и как поделился срок: «в пути X ч, на месте Y ч».
+ * Задачи без доли — 1.0 (полный план).
  *
  * v0.51.21 (F2.9 batch-3): extends BaseTaskHandler (per F2.9 contract).
  * Раніше extends Controller — handler НЕ контроллер.
@@ -109,22 +110,16 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
             $workshopLevel = is_numeric($lvlRaw) ? (int) $lvlRaw : 1;
         }
 
-        // 6) Кол-во ячеек/час: base + (level-1)×perLevel (V18: через RobotService/GameSettings).
-        $cellsPerHour = $this->robotService->explorationCellsBase()
-                      + max(0, $workshopLevel - 1) * $this->robotService->explorationCellsPerLevel();
-        $cellsToOpen  = (int) floor($hoursSpent * $cellsPerHour);
+        // 6) План: часы × (base + (level-1)×perLevel) × tier-множитель робота (V18, ADR-049: T2 Разведчик →
+        // больше клеток). Тот же хелпер RobotService считает «≈M из N» в превью запуска (robot-range-cost-1202).
+        $robotNameEn  = $this->resolveRobotNameEn($task);
+        $plannedCells = $this->robotService->explorationPlannedCells($hoursSpent, $workshopLevel, $robotNameEn);
 
-        // V18 (ADR-049): tier-множитель по запущенному роботу (T2 Разведчик → больше клеток).
-        $robotNameEn = $this->resolveRobotNameEn($task);
-        $cellsToOpen = (int) floor($cellsToOpen * $this->robotService->explorationCellsMultiplierFor($robotNameEn));
-
-        // robot-range-cost-1202: дорога до дальней точки съедает часть плана. Доля сохранена при запуске
-        // (task_settings.range_share); задачи без неё (в полёте до выкатки, запуск «вокруг») — 1.0.
-        $range        = $this->resolveRange($task);
-        $plannedCells = $cellsToOpen;
-        if ($range['share'] < 1.0) {
-            $cellsToOpen = (int) floor($plannedCells * $range['share']);
-        }
+        // robot-range-cost-1202: дорога до дальней точки съедает часть срока; клеток — пропорционально часам
+        // на месте, но не 0 из-за округления. Доля сохранена при запуске (task_settings.range_share); задачи
+        // без неё (в полёте до выкатки, запуск «вокруг») — 1.0.
+        $range       = $this->resolveRange($task);
+        $cellsToOpen = $this->robotService->rangeCells($plannedCells, $range['share']);
 
         // 7) Центр пятна: заданная точка (task_settings.coordinates), клетка запуска
         // (task_settings.launch_cell, scout-launch-centre-1202) или — у старых задач без неё — клетка персонажа.
@@ -335,7 +330,8 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
      * Итог разведки: центр пятна и честное число новых клеток; если открыто меньше плана —
      * прямо говорит, что рядом всё разведано, и предлагает другие координаты. Legacy Markdown.
      *
-     * robot-range-cost-1202: при доле < 1 говорит, сколько заряда съела дорога и каков был полный план.
+     * robot-range-cost-1202: при доле < 1 говорит, сколько заряда съела дорога, «в пути X ч, на месте Y ч»
+     * (на месте = H × доля) и каков был полный план.
      *
      * @param array{center: array{x:int,y:int}|null, opened: int, biomes: list<string>, radius: int, atLaunch: bool} $patch
      * @param array{share: float, distance: int|null}                                                           $range
@@ -372,7 +368,10 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
             $ateText = $ate >= 1 ? "*{$ate}%*" : '*меньше 1%*';
             $road    = $range['distance'] !== null ? "Дорога до точки (*{$range['distance']}* клеток)" : 'Дорога до точки';
             $full    = $plannedCells ?? $cellsToOpen;
-            $msg    .= "🔋 {$road} съела {$ateText} заряда: план — *{$cellsToOpen}* клеток вместо *{$full}*.\n";
+            $split   = $this->robotService->rangeHours($hoursSpent, $range['share']);
+            $msg    .= "🔋 {$road} съела {$ateText} заряда: в пути *" . RobotService::formatHours($split['road'])
+                . ' ч*, на месте *' . RobotService::formatHours($split['site']) . " ч*; "
+                . "план — *{$cellsToOpen}* клеток вместо *{$full}*.\n";
         }
 
         if ($opened < $cellsToOpen) {
