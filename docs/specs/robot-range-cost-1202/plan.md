@@ -1,4 +1,5 @@
 # Robot explorer: distance cost for a far coordinates launch (plan)
+**Shipped:** 2026-12-02, df87778c
 **Brief:** [brief.md](brief.md) · **Branch:** `vulyk/robot-range-cost-1202` · **Approved:** «Одобряю (Рекомендую)», 2026-12-02
 
 ## Goal
@@ -55,3 +56,10 @@ re-validates and stores d/share in task_settings, apply share in CompleteRobotEx
 
 ## Descoped
 (none)
+
+## Follow-up (review round 1 minors, owner merged as is 2026-12-02)
+- Tier-3 checklist: besides near / far / beyond, tap «🚀 Разведать вокруг» and check `character_tasks.task_settings`
+  has `launch_cell` = the character's `cell_number` (the test covers only the builder, not the tap).
+- Confirm fingerprint is distance + robot id only: a workshop level or range setting change between preview and tap
+  launches with other hours / «≈M» than shown. Fix: put hours and `open` in callback data and compare; test: preview
+  at L1, set L2, tap old button → no task, fresh preview.
