@@ -42,7 +42,10 @@ Report the real number and the centre. Rename the "random" button and fix its de
     with a small cap → 0 rows, message says nearby is already explored (fails today: reports N); (c) the cap key
     bounds the radius.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/RobotExplorationPatchTest.php tests/database/WebOnlyCharacterWorkerTest.php tests/database/RobotServiceTest.php` and phpstan, `php -l` of the migration
-- [ ] S2 Button, robot screen text, guide line, tip - asks: 7, 8
+- [x] S2 Button, robot screen text, guide line, tip - asks: 7, 8
+  - outside: app/Controllers/Telegram/Commands/Actions/Camp/Buildings/Robots/StartRobotExplorationAction.php — the
+    launch confirmation said «(рандомная точка)», the same random-point promise ask 7 removes; now «(разведка вокруг
+    тебя)», plus two code comments. Its note `RobotExplorationStart.md` is the activator's note too.
   - files: app/Controllers/Telegram/Commands/Actions/Camp/Buildings/Robots/RobotExplorerActivator.php,
     app/Services/Onboarding/GuideCatalog.php, app/Database/Migrations/2026-12-02-100100_SeedRobotExplorerPatchTip.php,
     tests for the guide/tip if the project has a pattern for them, tech-writing note of the activator

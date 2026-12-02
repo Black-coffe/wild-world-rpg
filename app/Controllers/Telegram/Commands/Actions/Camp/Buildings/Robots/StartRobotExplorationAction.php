@@ -18,7 +18,7 @@ use App\Services\Coverage\CommunicationTowerCoverageService;
 
 /**
  * Класс StartRobotExplorationAction.
- * Отвечает за запуск робота-исследователя (рандомная точка).
+ * Отвечает за запуск робота-исследователя (пятно вокруг игрока).
  */
 class StartRobotExplorationAction extends BaseAction
 {
@@ -186,7 +186,7 @@ class StartRobotExplorationAction extends BaseAction
             }
         }
 
-        // 10. Создаём новую задачу "ExploringLocationRobot" (рандомная точка).
+        // 10. Создаём новую задачу "ExploringLocationRobot" (пятно вокруг игрока).
         //     s1-atomicity-04 (C2, C6): через ядро слота и ДО списания прочности; робот
         //     параллелен, но `Refused` не списывает ничего.
         $startTime = new \DateTime();
@@ -251,7 +251,7 @@ class StartRobotExplorationAction extends BaseAction
         }
 
         // 12. Формируем ответ
-        $text = "🚀 *Ты запустил робота-исследователя!* 🔍 (рандомная точка)\n\n"
+        $text = "🚀 *Ты запустил робота-исследователя!* 🔍 (разведка вокруг тебя)\n\n"
             . "🔧 Он будет работать *{$hoursUntilBreakdown} ч.* (Уровень мастерской: {$workshopLevel}).\n\n"
             . "📉 Осталось:\n"
             . "   — Роботов: *{$sumQuantity}* шт.\n"

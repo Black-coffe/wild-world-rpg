@@ -18,6 +18,21 @@ use App\Services\Coverage\CommunicationTowerCoverageService;
  */
 class RobotExplorerActivator implements RobotActivatorInterface
 {
+    /** scout-map-reveal-1202 S2: запуск без координат раскрывает пятно вокруг игрока. */
+    public const BUTTON_AROUND = '🚀 Разведать вокруг';
+
+    /**
+     * Два варианта запуска на экране робота (legacy Markdown, парные `*`). Без чисел: предел радиуса —
+     * `robots.exploration.max_radius`, правится в админке.
+     */
+    public static function launchOptionsText(): string
+    {
+        return "Сейчас у тебя есть *два варианта* запуска:\n"
+            . "1) *" . self::BUTTON_AROUND . "* — робот откроет пятно карты кольцами вокруг тебя.\n"
+            . "2) *📍 Указать координаты* — ты задаёшь точку, и робот откроет пятно вокруг этой точки.\n"
+            . "Уже разведанные клетки робот пропускает и не считает — в итоге будет честное число новых клеток.\n\n";
+    }
+
     protected $craftedItemsLogModel;
     protected $craftedItemsModel;
     protected $characterBuildingModel;
@@ -131,7 +146,7 @@ class RobotExplorerActivator implements RobotActivatorInterface
         // 4) Рассчитываем макс. время (6 ч * уровень)
         $maxHours = $workshopLevel * 6;
 
-        // 5) Собираем текст (доп. упоминание о «Запустить рандомно» vs «Указать координаты»)
+        // 5) Собираем текст (два варианта: «Разведать вокруг» vs «Указать координаты»)
         $text = "🚀 *Ты собираешься запустить робота-исследователя!* 🔍\n\n"
             . "⚠ Одновременно может работать только *один* робот-исследователь. "
             . "Если у тебя уже запущен робот, запуск будет недоступен.\n\n"
@@ -143,14 +158,12 @@ class RobotExplorerActivator implements RobotActivatorInterface
             . "🔹 Количество запусков (фактический остаток) по всем роботам: *{$totalDurability}*\n"
             . "🔹 При текущем уровне мастерской (уровень: *{$workshopLevel}*) "
             . "можно запускать робота максимум на *{$maxHours}* часов.\n\n"
-            . "Сейчас у тебя есть *два варианта* запуска:\n"
-            . "1) *Запустить рандомно* — робот начнёт исследование с неизвестной (по умолчанию) точки.\n"
-            . "2) *Указать координаты* — ты сам задаёшь стартовую позицию на карте.\n\n"
+            . self::launchOptionsText()
             . "🎉 *Удачи в исследовании новых территорий!* 🎉";
 
         // 6) Делаем кнопки:
-        //    — «Запустить рандомно»
-        //    — «Указать координаты запуска»
+        //    — «🚀 Разведать вокруг» (пятно вокруг игрока)
+        //    — «📍 Указать координаты» (пятно вокруг точки)
         //    — (V19) «Ремонт», если текущий робот частично израсходован
         //    — «Роботы»
         // UX-DISCOVERABILITY: без мастерской вход не прячется — lock-кнопка, клик объясняет, что строить.
@@ -161,7 +174,7 @@ class RobotExplorerActivator implements RobotActivatorInterface
         }
         $rows = $hasWorkshop
             ? [
-                [['text' => '🚀 Запустить рандомно', 'callback_data' => 'startRobotExplorer_' . $this->robotId]],
+                [['text' => self::BUTTON_AROUND, 'callback_data' => 'startRobotExplorer_' . $this->robotId]],
                 [['text' => '📍 Указать координаты', 'callback_data' => 'setCoordinatesRobotExplorer_' . $this->robotId]],
             ]
             : [

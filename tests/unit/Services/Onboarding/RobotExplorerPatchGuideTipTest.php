@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit\Services\Onboarding;
+
+use App\Controllers\Telegram\Commands\Actions\Camp\Buildings\Robots\RobotExplorerActivator;
+use App\Database\Migrations\SeedRobotExplorerPatchTip;
+use App\Services\Onboarding\GuideCatalog;
+use App\Services\Onboarding\GuideService;
+use CodeIgniter\Test\CIUnitTestCase;
+
+/**
+ * scout-map-reveal-1202 S2 (asks 7, 8) — робот-исследователь открывает пятно вокруг игрока или вокруг заданных
+ * координат, а не «рандомную точку». Кнопка и экран робота это говорят, раздел `/guide` «🤖 Роботы и дроны» несёт
+ * одну строку об этом, совет `RobotExplorerPatch` — то же тоном Роби. Без чисел баланса (предел радиуса —
+ * `robots.exploration.max_radius`, правится в админке), markdown-safe.
+ *
+ * @internal
+ */
+final class RobotExplorerPatchGuideTipTest extends CIUnitTestCase
+{
+    private const ROBOTS_DIR = APPPATH . 'Controllers/Telegram/Commands/Actions/Camp/Buildings/Robots/';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        require_once APPPATH . 'Database/Migrations/2026-12-02-100100_SeedRobotExplorerPatchTip.php';
+    }
+
+    public function testButtonAndScreenSayAroundThePlayerNotRandom(): void
+    {
+        $this->assertSame('🚀 Разведать вокруг', RobotExplorerActivator::BUTTON_AROUND);
+
+        $options = RobotExplorerActivator::launchOptionsText();
+        foreach (['*🚀 Разведать вокруг*', 'вокруг тебя', '*📍 Указать координаты*', 'вокруг этой точки', 'Уже разведанные'] as $needle) {
+            $this->assertStringContainsString($needle, $options, "Экран робота не говорит «{$needle}».");
+        }
+        $this->assertSame(0, substr_count($options, '*') % 2, "Markdown: чётное число «*».\n{$options}");
+
+        foreach (['RobotExplorerActivator.php', 'StartRobotExplorationAction.php'] as $file) {
+            $src = (string) file_get_contents(self::ROBOTS_DIR . $file);
+            $this->assertDoesNotMatchRegularExpression('/рандом|случайн/iu', $src, "{$file} всё ещё обещает случайную точку.");
+        }
+    }
+
+    public function testGuideRobotsSectionSaysPatchAroundYouOrCoordinates(): void
+    {
+        $section = GuideCatalog::find('robots', static fn (string $flag): bool => true);
+        $this->assertNotNull($section);
+        $body = $section['body'];
+
+        foreach (['вокруг тебя', 'координат', '«🚀 Разведать вокруг»', 'пятно'] as $needle) {
+            $this->assertStringContainsString($needle, $body, "Раздел «Роботы и дроны» не говорит «{$needle}».");
+        }
+        $this->assertSame(0, preg_match('/\d/u', $body), 'В разделе нет чисел баланса.');
+
+        $text = (new GuideService(static fn (string $flag): bool => true))->sectionPayload('robots')['text'];
+        $this->assertSame(0, substr_count($text, '*') % 2, "Несбалансированные «*»:\n{$text}");
+        $this->assertSame(0, substr_count($text, '_') % 2, "Несбалансированные «_»:\n{$text}");
+    }
+
+    public function testTipIsRobiStyleWithoutNumbers(): void
+    {
+        $this->assertSame('RobotExplorerPatch', SeedRobotExplorerPatchTip::TITLE_EN);
+        $this->assertContains(SeedRobotExplorerPatchTip::TIP_TYPE, ['фракции', 'крафт', 'общие'], 'Категория роботов из 14 ENUM.');
+
+        $content = SeedRobotExplorerPatchTip::CONTENT;
+        foreach (['🚀 Разведать вокруг', '📍 Указать координаты', 'вокруг тебя', 'Уже разведанн', 'карт'] as $needle) {
+            $this->assertStringContainsString($needle, $content, "Совет не говорит «{$needle}».");
+        }
+        $this->assertSame(0, preg_match('/\d/u', $content . SeedRobotExplorerPatchTip::TITLE_RU), 'Совет без чисел баланса.');
+        $this->assertSame(0, substr_count($content, '*') % 2, 'Markdown: чётное число «*».');
+        $this->assertSame(0, substr_count($content, '_') % 2, 'Markdown: чётное число «_».');
+    }
+}
