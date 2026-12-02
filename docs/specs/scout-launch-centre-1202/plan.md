@@ -1,5 +1,5 @@
 # Robot explorer: patch centred on the launch point (plan)
-**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/scout-launch-centre-1202` · **Approved:** no
+**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/scout-launch-centre-1202` · **Approved:** «Одобряю (Рекомендую)», 2026-12-02
 
 ## Goal
 `StartRobotExplorationAction` writes `task_settings = {crafted_item_id}`; `CompleteRobotExplorationHandler` takes the
