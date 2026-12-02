@@ -6,6 +6,7 @@
 
 ## Answers
 - 2026-12-02: crossgrill (fable, opus, sonnet; verdict in crossgrill-verdict.md). Owner chose «Пол 10% (Рекомендую)»: distance from the player's cell at launch (Chebyshev) cuts the number of cells (hours and durability unchanged); up to 10 cells no penalty; share falls linearly to 10% at 150 cells; beyond 150 the launch is refused before durability is spent; before launch the player sees «дорога съест X%, откроет ≈M из N» and confirms; everything in GameSettings with an off switch.
+- 2026-12-02: on time and durability of a far launch, owner chose «Дорога съедает часы (Рекомендую)»: the task runs its full term and spends full durability, but part of the hours is «в пути»; the preview and the result say «в пути X ч, на месте Y ч»; cells are proportional to hours on site, at least 1.
 
 ## Asks
 1. A coordinates launch computes d = max(|dx|,|dy|) from the player's cell at launch to the target. share = 1 for d ≤ range_free; otherwise share = max(min_share, 1 − (1 − min_share)·(d − range_free)/(range_max − range_free)). Opened cells = floor(N × share), where N is today's planned count (hours × rate × tier).
@@ -17,3 +18,4 @@
 7. Closing the round-1 minors of scout-launch-centre-1202: a test that the «around» launch writes launch_cell; neutral confirmation wording when no launch_cell is saved.
 8. Guide/tips verdicts recorded; «да» ships here. Texts are legacy Markdown, captions ≤1024.
 9. Preprod Tier-3 smoke (near, far, beyond cap) before the prod tag.
+10. The preview and the result message state the split of the run: «в пути X ч, на месте Y ч», where on-site hours = H × share and road hours = H − on-site; the task term and durability stay full. A launch within range never opens 0 cells because of rounding (at least 1 when the plan is ≥ 1).

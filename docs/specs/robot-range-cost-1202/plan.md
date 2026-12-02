@@ -26,10 +26,12 @@ re-validates and stores d/share in task_settings, apply share in CompleteRobotEx
   - test first: share(d) at 0, 10, 11, 80, 150 → 1, 1, ~0.994, ~0.55, 0.10; allowed(151)=false; enabled=false → share 1 and allowed;
     task with stored share 0.5 and N=100 on clean ground opens 50 and the message says the road ate 50%; task without share opens N.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/RobotExplorationPatchTest.php` + the new RobotService test, phpstan, php -l
-- [ ] S2 Preview + confirm flow for the coordinates launch; launch_cell test; neutral wording - asks: 2, 3, 7
+- [ ] S2 Preview + confirm flow for the coordinates launch; road/on-site hours; min 1 cell; launch_cell test; neutral wording - asks: 2, 3, 7, 10
   - files: app/Controllers/Telegram/Commands/StartrobotexplorerCommand.php, new confirm action under
     app/Controllers/Telegram/Commands/Actions/Camp/Buildings/Robots/, app/Config/CallbackRoutes.php,
-    StartRobotExplorationAction.php (launchSettings builder + neutral null wording), tests, vault notes
+    StartRobotExplorationAction.php (launchSettings builder + neutral null wording),
+    app/TaskHandlers/CompleteRobotExplorationHandler.php (result: «в пути X ч, на месте Y ч», at least 1 cell), tests, vault notes
+  - S1 contract: task_settings keys RobotService::TASK_RANGE_SHARE / TASK_RANGE_DISTANCE; calculator launchDistance(), rangeShare(), rangeAllowed(), rangeEnabled().
   - test first: preview text for d=80 names distance, X%, ≈M из N and has both buttons; d=200 → refusal text, no task row,
     durability unchanged; confirm callback creates the task with d/share in task_settings; confirm re-checks range;
     launchSettings() writes launch_cell; confirmation without launch_cell has no «точки запуска».
