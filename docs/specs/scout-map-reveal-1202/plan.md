@@ -1,5 +1,5 @@
 # Robot-scout discovered cells do not show on the map (plan)
-**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/scout-map-reveal-1202` · **Approved:** no
+**Brief:** [brief.md](brief.md) · **Branch:** `vulyk/scout-map-reveal-1202` · **Approved:** «Одобряю (Рекомендую)» + «Окно вокруг игрока (Рекомендую)», 2026-12-02
 
 ## Goal
 The robot explorer's "random" launch walks a snake from the player east to the map edge and back, so N new cells
@@ -46,6 +46,17 @@ Report the real number and the centre. Rename the "random" button and fix its de
     tests for the guide/tip if the project has a pattern for them, tech-writing note of the activator
   - test first: none: text-only change; existing guide/tip coverage tests must stay green.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/[!S]* tests/unit/S[!e]*` and phpstan, `php -l` of the migration
+
+- [ ] S3 Explored-map picture: fixed window around the player - asks: 9
+  - files: app/Services/World/ExploredMapService.php, the action/caption that sends it (ExploredMapAction and the /play
+    renderer if it uses the service), app/Services/Player/RobotService.php or a World settings reader,
+    app/Database/Migrations/2026-12-02-100200_SeedExploredMapWindowSize.php, tests/database/ExploredMapWindowTest.php,
+    tech-writing notes ExploredMapService.md, ExploredMapAction.md
+  - test first: DB test — player at (100,100), a few cells around and a 1-cell line out to x=999; the rendered window
+    is the configured square around the player (cells outside it not drawn), total count in caption = all rows
+    (fails today: box spans to x=999). Window clamps at map edges. Key `explored_map.window_size` (int, default 200,
+    soft 100..300, hard 30..1000), SQL range filter on x/y, not loading all rows.
+  - check: `vendor/bin/phpunit --no-coverage --no-progress tests/database/ExploredMapWindowTest.php tests/unit/World/ExploredMapTest.php` and phpstan, `php -l` of the migration
 
 ## Test command
 `vendor/bin/phpunit --no-coverage --no-progress <file>`; full suite in the ten parts of `CLAUDE.md ## Команды`.
