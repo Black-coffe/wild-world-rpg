@@ -14,7 +14,7 @@ otherwise. Reword the surfaces to «вокруг точки запуска» and
 - Goes live: local merge; push/tag only on the owner's word (standing permission: green preprod smoke = prod tag).
 
 ## Stories
-- [ ] S1 Save launch cell, centre the patch on it, reword texts, update tip - asks: 1, 2, 3, 4, 5
+- [x] S1 Save launch cell, centre the patch on it, reword texts, update tip - asks: 1, 2, 3, 4, 5
   - files: app/Controllers/Telegram/Commands/Actions/Camp/Buildings/Robots/StartRobotExplorationAction.php,
     app/TaskHandlers/CompleteRobotExplorationHandler.php, RobotExplorerActivator.php, app/Services/Onboarding/GuideCatalog.php,
     app/Database/Migrations/2026-12-02-110000_UpdateRobotExplorerPatchTipLaunchPoint.php (free prefix),

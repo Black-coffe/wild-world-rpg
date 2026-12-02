@@ -44,11 +44,13 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         '2024-05-27-105534_CreateCharacterBuildingsTable',
         '2026-05-19-100000_CreateGameSettingsTable',
         '2024-04-16-100640_CreateCraftedItemsTable',
+        '2024-04-22-133908_CreateGameTipsTable',
+        '2026-05-22-300000_TipsAExtendCategories',
     ];
 
     private const TABLES = [
         'biomes', 'map', 'telegram_users', 'characters', 'explored_cells', 'factions', 'buildings',
-        'character_buildings', 'game_settings', 'crafted_items',
+        'character_buildings', 'game_settings', 'crafted_items', 'game_tips',
     ];
 
     private const CHAT_ID = 777000222;
@@ -173,6 +175,37 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         ]);
     }
 
+    /**
+     * scout-launch-centre-1202: задача с произвольным task_settings (1 час на L1 → 50 клеток по плану).
+     *
+     * @param array<string,mixed>|null $settings
+     */
+    private function launchWithSettings(?array $settings): void
+    {
+        $handler = new PatchSpyExploration(new RobotService());
+        $prop = new \ReflectionProperty(CompleteRobotExplorationHandler::class, 'playerDetectionService');
+        $prop->setValue($handler, new PatchStubDetector());
+        $handler->handle([
+            'id' => 1, 'character_id' => $this->charId, 'telegram_user_id' => $this->tgUserId,
+            'start_time' => date('Y-m-d H:i:s', time() - 3600), 'end_time' => date('Y-m-d H:i:s'),
+            'task_settings' => $settings === null ? null : json_encode($settings),
+        ]);
+    }
+
+    /** Блок карты 185..215 × 185..215 вокруг (200,200) и перенос игрока туда (он ушёл в поход). */
+    private function movePlayerFarAway(): void
+    {
+        $now  = date('Y-m-d H:i:s');
+        $rows = [];
+        for ($y = 185; $y <= 215; $y++) {
+            for ($x = 185; $x <= 215; $x++) {
+                $rows[] = ['id' => self::cell($x, $y), 'cell_number' => self::cell($x, $y), 'coordinate_x' => $x, 'coordinate_y' => $y, 'biome_id' => 1, 'created_at' => $now, 'updated_at' => $now];
+            }
+        }
+        $this->conn->table('map')->insertBatch($rows);
+        $this->conn->table('characters')->where('id', $this->charId)->update(['cell_number' => self::cell(200, 200)]);
+    }
+
     /** @return list<array{x:int,y:int}> клетки, раскрытые после $sinceId */
     private function newCells(int $sinceId): array
     {
@@ -272,6 +305,82 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         $this->assertStringContainsString('уже разведано', $text);
     }
 
+    /** scout-launch-centre-1202 ask 1: центр — клетка запуска, даже если игрок с тех пор ушёл далеко. */
+    public function testLaunchCellCentresThePatchEvenAfterThePlayerMoved(): void
+    {
+        $this->movePlayerFarAway();
+        $since = $this->lastId();
+        $this->launchWithSettings(['crafted_item_id' => 0, 'launch_cell' => self::cell(50, 50), 'launch_x' => 50, 'launch_y' => 50]);
+        $new = $this->newCells($since);
+
+        $this->assertCount(50, $new, 'planned 50 around the launch point');
+        $radius = (new RobotService())->explorationMaxRadius();
+        foreach ($new as $c) {
+            $this->assertLessThanOrEqual($radius ** 2, ($c['x'] - 50) ** 2 + ($c['y'] - 50) ** 2, "({$c['x']},{$c['y']}) outside the radius of the launch point");
+            $this->assertLessThan(100, $c['x'], "({$c['x']},{$c['y']}) opened near where the player stands now");
+        }
+        $text = $this->text();
+        $this->assertStringContainsString('X=50, Y=50', $text, 'names the launch point');
+        $this->assertStringContainsString('точки запуска', $text);
+        $this->assertStringNotContainsString('вокруг тебя', $text);
+    }
+
+    /** ask 2: задача до изменения (без launch_cell) — центр по-прежнему текущая клетка игрока. */
+    public function testOldTaskWithoutLaunchCellCentresOnTheCurrentCell(): void
+    {
+        $this->movePlayerFarAway();
+        $since = $this->lastId();
+        $this->launchWithSettings(['crafted_item_id' => 0]);
+        $new = $this->newCells($since);
+
+        $this->assertCount(50, $new);
+        foreach ($new as $c) {
+            $this->assertGreaterThanOrEqual(185, $c['x'], "({$c['x']},{$c['y']}) not around the current cell");
+        }
+        $this->assertStringContainsString('X=200, Y=200', $this->text());
+    }
+
+    /** Сохранённая клетка больше не находится на карте — откат к текущей клетке, без падения. */
+    public function testUnresolvableLaunchCellFallsBackToTheCurrentCell(): void
+    {
+        $this->movePlayerFarAway();
+        $since = $this->lastId();
+        $this->launchWithSettings(['launch_cell' => 987654321, 'launch_x' => 5, 'launch_y' => 5]);
+        $new = $this->newCells($since);
+
+        $this->assertCount(50, $new);
+        foreach ($new as $c) {
+            $this->assertGreaterThanOrEqual(185, $c['x']);
+        }
+        $this->assertStringContainsString('X=200, Y=200', $this->text());
+    }
+
+    /** ask 4: совет на проде обновляется миграцией по title_en; повторный прогон — одна строка с новым текстом. */
+    public function testTipUpdateMigrationRewritesTheSeededTipOnceAndIsIdempotent(): void
+    {
+        $this->migration('2026-12-02-100100_SeedRobotExplorerPatchTip', null)->up();
+        $m = $this->migration('2026-12-02-110000_UpdateRobotExplorerPatchTipLaunchPoint', null);
+        $m->up();
+        $m->up();
+
+        $rows = $this->conn->table('game_tips')->where('title_en', 'RobotExplorerPatch')->get()->getResultArray();
+        $this->assertCount(1, $rows, 'no duplicate tip');
+        $this->assertSame(\App\Database\Migrations\UpdateRobotExplorerPatchTipLaunchPoint::CONTENT, $rows[0]['content']);
+        $this->assertStringContainsString('точки запуска', (string) $rows[0]['content']);
+    }
+
+    /** ask 4: на базе без старого сида миграция вставляет совет один раз. */
+    public function testTipUpdateMigrationInsertsWhenTheTipIsMissing(): void
+    {
+        $m = $this->migration('2026-12-02-110000_UpdateRobotExplorerPatchTipLaunchPoint', null);
+        $m->up();
+        $m->up();
+
+        $rows = $this->conn->table('game_tips')->where('title_en', 'RobotExplorerPatch')->get()->getResultArray();
+        $this->assertCount(1, $rows);
+        $this->assertStringContainsString('точки запуска', (string) $rows[0]['content']);
+    }
+
     public function testMaxRadiusDefaultsToSeventy(): void
     {
         $this->assertSame(70, (new RobotService())->explorationMaxRadius());
@@ -331,7 +440,7 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
     {
         $files    = array_map('basename', glob(APPPATH . 'Database/Migrations/*.php') ?: []);
         $prefixes = array_count_values(array_map(static fn (string $f): string => explode('_', $f, 2)[0], $files));
-        foreach (['SeedRobotExplorationMaxRadius', 'SeedRobotExplorerPatchTip', 'SeedExploredMapWindowSize'] as $class) {
+        foreach (['SeedRobotExplorationMaxRadius', 'SeedRobotExplorerPatchTip', 'SeedExploredMapWindowSize', 'UpdateRobotExplorerPatchTipLaunchPoint'] as $class) {
             $mine = array_values(array_filter($files, static fn (string $f): bool => str_ends_with($f, '_' . $class . '.php')));
             $this->assertCount(1, $mine, $class);
             $prefix = explode('_', $mine[0], 2)[0];
