@@ -89,6 +89,82 @@ final class RobotService
         return max(1, $this->intSetting('robots.exploration.max_radius', 70));
     }
 
+    // ── robot-range-cost-1202: цена дальности запуска по координатам ─────────
+
+    /** Ключи task_settings: расстояние запуска (клетки) и доля плана, сохранённые при запуске. */
+    public const TASK_RANGE_DISTANCE = 'range_distance';
+    public const TASK_RANGE_SHARE    = 'range_share';
+
+    /**
+     * Killswitch цены дальности. false → запуск по координатам без штрафа и без потолка
+     * (поведение до robot-range-cost-1202).
+     */
+    public function rangeEnabled(): bool
+    {
+        $v = $this->settings->get('robots.exploration.range_enabled', true);
+        if (is_bool($v)) {
+            return $v;
+        }
+        if (is_numeric($v)) {
+            return (int) $v === 1;
+        }
+        return in_array(strtolower($v), ['1', 'true', 'yes', 'on'], true);
+    }
+
+    /** До скольких клеток от игрока дорога бесплатна. */
+    public function rangeFree(): int
+    {
+        return max(0, $this->intSetting('robots.exploration.range_free', 10));
+    }
+
+    /** Дальше скольких клеток от игрока запуск запрещён. */
+    public function rangeMax(): int
+    {
+        return max(0, $this->intSetting('robots.exploration.range_max', 150));
+    }
+
+    /** Доля плана, которая остаётся на range_max (пол линейного спада). */
+    public function rangeMinShare(): float
+    {
+        return max(0.0, min(1.0, $this->floatSetting('robots.exploration.range_min_share', 0.10)));
+    }
+
+    /** Расстояние запуска — Чебышёв, как у покрытия вышки связи: max(|dx|, |dy|). */
+    public function launchDistance(int $fromX, int $fromY, int $toX, int $toY): int
+    {
+        return max(abs($toX - $fromX), abs($toY - $fromY));
+    }
+
+    /**
+     * Доля планового числа клеток, которая остаётся после дороги на $distance клеток:
+     * 1 до range_free; дальше линейно до range_min_share на range_max (и не ниже пола).
+     * Выключенный killswitch → 1.
+     */
+    public function rangeShare(int $distance): float
+    {
+        if (! $this->rangeEnabled()) {
+            return 1.0;
+        }
+        $free = $this->rangeFree();
+        if ($distance <= $free) {
+            return 1.0;
+        }
+        $min  = $this->rangeMinShare();
+        $span = $this->rangeMax() - $free;
+        if ($span <= 0) {
+            // Админ свёл range_max к range_free или ниже — без деления на ноль: сразу пол.
+            return $min;
+        }
+
+        return max($min, 1.0 - (1.0 - $min) * ($distance - $free) / $span);
+    }
+
+    /** Можно ли запускать на $distance клеток. Выключенный killswitch → без потолка. */
+    public function rangeAllowed(int $distance): bool
+    {
+        return ! $this->rangeEnabled() || $distance <= $this->rangeMax();
+    }
+
     /** ±N% разброс к итоговому количеству ресурсов добычи. */
     public function gatheringRandomPercent(): int
     {

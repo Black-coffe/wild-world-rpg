@@ -27,6 +27,10 @@ use App\Models\CraftedItemsModel;
  * (StartRobotExplorationAction), и пятно открывается вокруг неё, даже если игрок за часы разведки ушёл.
  * Старые задачи без launch_cell (или клетка не нашлась на карте) — центр по-прежнему клетка игрока сейчас.
  *
+ * robot-range-cost-1202: запуск по дальним координатам хранит в task_settings долю плана
+ * (`range_share`) и расстояние (`range_distance`); здесь план режется до floor(план × доля), а итог
+ * говорит, сколько заряда съела дорога. Задачи без доли — 1.0 (полный план).
+ *
  * v0.51.21 (F2.9 batch-3): extends BaseTaskHandler (per F2.9 contract).
  * Раніше extends Controller — handler НЕ контроллер.
  * Telegram lazy-init через BaseTaskHandler::telegram(), Request::sendMessage → safeSendMessage.
@@ -114,6 +118,14 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         $robotNameEn = $this->resolveRobotNameEn($task);
         $cellsToOpen = (int) floor($cellsToOpen * $this->robotService->explorationCellsMultiplierFor($robotNameEn));
 
+        // robot-range-cost-1202: дорога до дальней точки съедает часть плана. Доля сохранена при запуске
+        // (task_settings.range_share); задачи без неё (в полёте до выкатки, запуск «вокруг») — 1.0.
+        $range        = $this->resolveRange($task);
+        $plannedCells = $cellsToOpen;
+        if ($range['share'] < 1.0) {
+            $cellsToOpen = (int) floor($plannedCells * $range['share']);
+        }
+
         // 7) Центр пятна: заданная точка (task_settings.coordinates), клетка запуска
         // (task_settings.launch_cell, scout-launch-centre-1202) или — у старых задач без неё — клетка персонажа.
         $startCoords = null;
@@ -143,7 +155,7 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         );
 
         // 9) Формируем итоговое сообщение
-        $text = $this->formatExplorationResultMessage($patch, $hoursSpent, $cellsToOpen, $startCoords !== null);
+        $text = $this->formatExplorationResultMessage($patch, $hoursSpent, $cellsToOpen, $startCoords !== null, $range, $plannedCells);
 
         // 10) Inline-кнопки для дальнейших действий
         $keyboard = [
@@ -323,13 +335,18 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
      * Итог разведки: центр пятна и честное число новых клеток; если открыто меньше плана —
      * прямо говорит, что рядом всё разведано, и предлагает другие координаты. Legacy Markdown.
      *
+     * robot-range-cost-1202: при доле < 1 говорит, сколько заряда съела дорога и каков был полный план.
+     *
      * @param array{center: array{x:int,y:int}|null, opened: int, biomes: list<string>, radius: int, atLaunch: bool} $patch
+     * @param array{share: float, distance: int|null}                                                           $range
      */
     private function formatExplorationResultMessage(
         array $patch,
         float $hoursSpent,
         int $cellsToOpen,
-        bool $byCoordinates
+        bool $byCoordinates,
+        array $range = ['share' => 1.0, 'distance' => null],
+        ?int $plannedCells = null
     ): string {
         $opened = $patch['opened'];
 
@@ -350,6 +367,14 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         }
         $msg .= "Новых клеток на карте: *{$opened}*\n";
 
+        if ($range['share'] < 1.0) {
+            $ate     = (int) round((1.0 - $range['share']) * 100);
+            $ateText = $ate >= 1 ? "*{$ate}%*" : '*меньше 1%*';
+            $road    = $range['distance'] !== null ? "Дорога до точки (*{$range['distance']}* клеток)" : 'Дорога до точки';
+            $full    = $plannedCells ?? $cellsToOpen;
+            $msg    .= "🔋 {$road} съела {$ateText} заряда: план — *{$cellsToOpen}* клеток вместо *{$full}*.\n";
+        }
+
         if ($opened < $cellsToOpen) {
             $msg .= $opened === 0
                 ? "\nРядом всё уже разведано: в пределах дальности робота новых клеток не нашлось. "
@@ -366,6 +391,31 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         }
 
         return rtrim($msg, "\n");
+    }
+
+    /**
+     * robot-range-cost-1202: доля плана и расстояние, сохранённые при запуске по координатам.
+     * Нет доли / не число → 1.0; доля зажата в [0, 1] — сохранённое значение не раздувает план.
+     *
+     * @param array<string,mixed> $task
+     *
+     * @return array{share: float, distance: int|null}
+     */
+    private function resolveRange(array $task): array
+    {
+        $none = ['share' => 1.0, 'distance' => null];
+        $raw  = $task['task_settings'] ?? null;
+        if (! is_string($raw) || $raw === '') {
+            return $none;
+        }
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded) || ! is_numeric($decoded[RobotService::TASK_RANGE_SHARE] ?? null)) {
+            return $none;
+        }
+        $share    = max(0.0, min(1.0, (float) $decoded[RobotService::TASK_RANGE_SHARE]));
+        $distance = $decoded[RobotService::TASK_RANGE_DISTANCE] ?? null;
+
+        return ['share' => $share, 'distance' => is_numeric($distance) ? (int) $distance : null];
     }
 
     /**

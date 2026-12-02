@@ -19,7 +19,7 @@ re-validates and stores d/share in task_settings, apply share in CompleteRobotEx
 - Goes live: local merge → push develop (owner's word) → preprod parity → Tier-3 webhook smoke near/far/beyond → prod tag.
 
 ## Stories
-- [ ] S1 Range calculator, settings, share applied on completion - asks: 1, 4, 5, 6
+- [x] S1 Range calculator, settings, share applied on completion - asks: 1, 4, 5, 6
   - files: app/Services/Player/RobotService.php, app/TaskHandlers/CompleteRobotExplorationHandler.php,
     app/Database/Migrations/2026-12-02-120000_SeedRobotExplorationRangeSettings.php, tests/unit or tests/database for RobotService range,
     tests/database/RobotExplorationPatchTest.php, vault tech-writing notes
