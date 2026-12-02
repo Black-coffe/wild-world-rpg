@@ -21,3 +21,20 @@ TESTS: full suite in ten parts -> pass, 5474 tests, 0 failures, 0 errors (unit1 
 - [minor] [correctness] hard_max 300 → 601×601 square (361 201 rows) loaded into PHP; OOM after task completion = no cells, no message. Fix: lower hard_max.
 - [minor] [ask 9] In /play and media-off the caption says «На картинке — район вокруг тебя» with no picture on screen, ExploredMapAction.php:127 (same as existing «на картинке отмечен красным»).
 - [minor] [correctness] Migration prefix 2026-12-02-100000 duplicates FixDraftCartHonestMinusText.php on base. Fix: rename to a free prefix.
+
+## Round 2 - 2026-12-02 - head ec6fb345eae576f196d042629883f668878e9e26
+
+VERDICT: PASS
+TESTS: 3 new test files -> pass, 15 tests, 2682 assertions; neighbouring tests -> pass, 381 tests, 3473 assertions; phpstan -> no errors; php -l 2026-12-0* migrations -> OK; full suite not run this round (builder ran all ten parts green at ec6fb345).
+
+## Asks
+1-9. delivered (see round 2 report: CompleteRobotExplorationHandler.php:127-324, RobotService.php:87, 2026-12-02-100300_SeedRobotExplorationMaxRadius.php:31-47, RobotExplorerActivator.php:22/:31/:177, GuideCatalog.php, 2026-12-02-100100_SeedRobotExplorerPatchTip.php, ExploredMapService.php:296-385, ExploredMapAction.php:127)
+
+## Findings
+(none)
+
+## Past findings
+F1: fixed - default and fallback 70; rationale states 13 440; test opens exactly 13 440 on clean ground.
+F2: fixed - hard_max 150 (301x301 = 90 601 rows).
+F3: fixed - «🗺 Показан район вокруг тебя».
+F4: fixed - prefix 2026-12-02-100300, guarded by testSpecMigrationPrefixesAreUnique.
