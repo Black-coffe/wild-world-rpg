@@ -42,10 +42,13 @@ re-validates and stores d/share in task_settings, apply share in CompleteRobotEx
   - outside: app/Controllers/Telegram/Commands/Actions/Camp/Buildings/Robots/SetCoordinatesRobotExplorerAction.php —
     its prompt promised «как только отправишь команду, робот будет запущен»; now the command shows a preview first.
   - outside: phpstan-baseline.neon — the command's launch code moved out, its baseline entries no longer match (shrunk).
-- [ ] S3 Guide line and tip - asks: 8
+- [x] S3 Guide line and tip - asks: 8
   - files: app/Services/Onboarding/GuideCatalog.php, app/Database/Migrations/2026-12-02-120100_SeedRobotRangeTip.php, guide/tip test
   - test first: guide section mentions the distance rule; tip seed idempotent.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/Services/Onboarding/RobotExplorerPatchGuideTipTest.php`
+  - outside: tests/database/RobotExplorationPatchTest.php — the tip seed's idempotency needs game_tips; this file already
+    builds it from migrations and holds the spec's prefix-uniqueness check (SeedRobotRangeTip added there).
+  - outside: mmorpg-vault/tech-writing/services/GuideCatalog.md — tech-writing note for the GuideCatalog change (ADR-009).
 
 ## Test command
 `vendor/bin/phpunit --no-coverage --no-progress <file>`; full suite in the ten parts of `CLAUDE.md ## Команды`.

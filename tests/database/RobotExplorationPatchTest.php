@@ -453,6 +453,25 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         $this->assertStringContainsString('точки запуска', (string) $rows[0]['content']);
     }
 
+    /** robot-range-cost-1202 ask 8: совет о дальности сеется один раз, рядом с советом о пятне, и снимается down(). */
+    public function testRangeTipSeedIsIdempotent(): void
+    {
+        $this->migration('2026-12-02-100100_SeedRobotExplorerPatchTip', null)->up();
+        $m = $this->migration('2026-12-02-120100_SeedRobotRangeTip', null);
+        $m->up();
+        $m->up();
+
+        $rows = $this->conn->table('game_tips')->where('title_en', 'RobotRangeCost')->get()->getResultArray();
+        $this->assertCount(1, $rows, 'no duplicate tip');
+        $this->assertSame(\App\Database\Migrations\SeedRobotRangeTip::CONTENT, $rows[0]['content']);
+        $this->assertSame('фракции', $rows[0]['tip_type']);
+        $this->assertSame(1, $this->conn->table('game_tips')->where('title_en', 'RobotExplorerPatch')->countAllResults(), 'patch tip untouched');
+
+        $m->down();
+        $this->assertSame(0, $this->conn->table('game_tips')->where('title_en', 'RobotRangeCost')->countAllResults());
+        $this->assertSame(1, $this->conn->table('game_tips')->where('title_en', 'RobotExplorerPatch')->countAllResults());
+    }
+
     public function testMaxRadiusDefaultsToSeventy(): void
     {
         $this->assertSame(70, (new RobotService())->explorationMaxRadius());
@@ -512,7 +531,7 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
     {
         $files    = array_map('basename', glob(APPPATH . 'Database/Migrations/*.php') ?: []);
         $prefixes = array_count_values(array_map(static fn (string $f): string => explode('_', $f, 2)[0], $files));
-        foreach (['SeedRobotExplorationMaxRadius', 'SeedRobotExplorerPatchTip', 'SeedExploredMapWindowSize', 'UpdateRobotExplorerPatchTipLaunchPoint'] as $class) {
+        foreach (['SeedRobotExplorationMaxRadius', 'SeedRobotExplorerPatchTip', 'SeedExploredMapWindowSize', 'UpdateRobotExplorerPatchTipLaunchPoint', 'SeedRobotRangeTip'] as $class) {
             $mine = array_values(array_filter($files, static fn (string $f): bool => str_ends_with($f, '_' . $class . '.php')));
             $this->assertCount(1, $mine, $class);
             $prefix = explode('_', $mine[0], 2)[0];
