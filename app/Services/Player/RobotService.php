@@ -79,6 +79,16 @@ final class RobotService
         return max(0, $this->intSetting('robots.exploration.cells_per_level', 10));
     }
 
+    /**
+     * scout-map-reveal-1202: предел дальности разведки — радиус (в клетках) пятна, которое
+     * робот-исследователь раскрывает кольцами вокруг центра. Дальше робот не идёт, даже если
+     * открыл меньше запланированного (текст тогда честно говорит, что рядом всё разведано).
+     */
+    public function explorationMaxRadius(): int
+    {
+        return max(1, $this->intSetting('robots.exploration.max_radius', 60));
+    }
+
     /** ±N% разброс к итоговому количеству ресурсов добычи. */
     public function gatheringRandomPercent(): int
     {

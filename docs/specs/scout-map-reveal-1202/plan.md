@@ -29,7 +29,9 @@ Report the real number and the centre. Rename the "random" button and fix its de
   (launch robot, see the patch on the map) before the prod tag.
 
 ## Stories
-- [ ] S1 Ring reveal around a centre, honest count, radius cap - asks: 1, 2, 3, 4, 5, 6
+- [x] S1 Ring reveal around a centre, honest count, radius cap - asks: 1, 2, 3, 4, 5, 6
+  - outside: phpstan-baseline.neon — the handler's legacy ignore entries no longer matched after the snake/circle
+    code was removed; baseline regenerated, the diff only drops this handler's 24 entries.
   - files: app/TaskHandlers/CompleteRobotExplorationHandler.php, app/Services/Player/RobotService.php,
     app/Database/Migrations/2026-12-02-100000_SeedRobotExplorationMaxRadius.php,
     tests/database/RobotExplorationPatchTest.php, mmorpg-vault/tech-writing/tasks/CompleteRobotExplorationHandler.md,

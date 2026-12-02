@@ -3,14 +3,10 @@
 namespace App\TaskHandlers;
 
 use App\Attributes\HandlerKey;
-use App\Models\CharacterTaskModel;
+use App\Entities\CharacterEntity;
 use App\Models\CharacterModel;
 use App\Models\CharacterBuildingModel;
-use App\Models\MapModel;
 use App\Models\ExploredCellsModel;
-use App\Models\BiomeModel;
-use App\Models\BiomeWorldObjectMapModel;
-use App\Models\WorldObjectModel;
 use App\Services\Telegram\TelegramChatResolver;
 use App\Services\Player\PlayerDetectionService;
 use App\Services\Player\RobotService;
@@ -20,9 +16,12 @@ use App\Models\CraftedItemsModel;
 /**
  * Обработчик завершения задачи исследования робота.
  *
- * Если в task_settings переданы координаты в формате "X,Y",
- * используется круговое исследование (от центра по кругу).
- * Иначе берётся стартовая точка, соответствующая cell_number персонажа, и применяется алгоритм «змейки».
+ * scout-map-reveal-1202: оба режима раскрывают одно компактное пятно кольцами от центра —
+ * заданной точки (task_settings.coordinates) или клетки персонажа. Уже разведанное пропускается
+ * и не считается; стоп на плановом числе новых клеток или на пределе радиуса
+ * `robots.exploration.max_radius` (GameSettings). Текст называет центр и число реально вставленных
+ * строк. Раньше запуск без координат шёл «змейкой» на восток до края карты (клетки вдали, не видны
+ * на карте 12×12), а запуск по координатам считал уже открытые клетки.
  *
  * v0.51.21 (F2.9 batch-3): extends BaseTaskHandler (per F2.9 contract).
  * Раніше extends Controller — handler НЕ контроллер.
@@ -35,7 +34,7 @@ use App\Models\CraftedItemsModel;
 #[HandlerKey(
     key: 'complete_robot_exploration',
     displayName: 'Завершение разведки роботом',
-    description: 'Робот-разведчик: открывает соседние ячейки карты вокруг базы или заданного центра (змейка/круг).',
+    description: 'Робот-разведчик: открывает компактное пятно карты кольцами вокруг игрока или заданной точки (до предела радиуса).',
 )]
 class CompleteRobotExplorationHandler extends BaseTaskHandler
 {
@@ -67,18 +66,14 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         // 1) Подключаем модели
         $characterModel          = new CharacterModel();
         $characterBuildingModel  = new CharacterBuildingModel();
-        $mapModel                = new MapModel();
         $exploredCellsModel      = new ExploredCellsModel();
-        $biomeModel              = new BiomeModel();
-        $biomeWorldObjectMapModel= new \App\Models\BiomeWorldObjectMapModel();
-        $worldObjectModel        = new WorldObjectModel();
 
         // 2) Статус задачи не пишем: Worker уже атомарно перевёл её `in_work → completed`
         // до вызова handle() (s2-conditional-writes F24; единственный вызывающий — Worker).
 
         // 3) Получаем персонажа и Telegram-данные
         $character = $characterModel->find($task['character_id']);
-        if (!$character) {
+        if (! $character instanceof CharacterEntity) {
             log_message('error', 'Не найден персонаж при закрытии задачи исследования.');
             return;
         }
@@ -98,7 +93,7 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
             ? (int) $workshopRow['id']
             : 9;
         $roboticsWorkshop = $characterBuildingModel
-            ->where('character_id', $character['id'])
+            ->where('character_id', $character->id)
             ->where('building_id', $workshopBuildingId)
             ->first();
         if ($roboticsWorkshop) {
@@ -115,41 +110,30 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         $robotNameEn = $this->resolveRobotNameEn($task);
         $cellsToOpen = (int) floor($cellsToOpen * $this->robotService->explorationCellsMultiplierFor($robotNameEn));
 
-        // 7) Проверяем, заданы ли стартовые координаты в task_settings (ожидается формат "X,Y")
+        // 7) Центр пятна: заданная точка (task_settings.coordinates) или клетка персонажа.
         $startCoords = null;
-        if (!empty($task['task_settings'])) {
+        if (!empty($task['task_settings']) && is_string($task['task_settings'])) {
             $settingsArr = json_decode($task['task_settings'], true);
-            if (!empty($settingsArr) && isset($settingsArr['coordinates'])) {
-                $xVal = (int) $settingsArr['coordinates']['x'];
-                $yVal = (int) $settingsArr['coordinates']['y'];
-                $startCoords = ['x' => $xVal, 'y' => $yVal];
+            if (is_array($settingsArr) && isset($settingsArr['coordinates']) && is_array($settingsArr['coordinates'])) {
+                $cx = $settingsArr['coordinates']['x'] ?? null;
+                $cy = $settingsArr['coordinates']['y'] ?? null;
+                if (is_numeric($cx) && is_numeric($cy)) {
+                    $startCoords = ['x' => (int) $cx, 'y' => (int) $cy];
+                }
             }
         }
 
-        // 8) Определяем метод исследования: если указаны стартовые координаты – круговое исследование, иначе – старый алгоритм "змейки"
-        if ($startCoords !== null) {
-            $newCells = $this->calculateNewCellsCircle(
-                $character,
-                $cellsToOpen,
-                $mapModel,
-                $exploredCellsModel,
-                $task,
-                $startCoords
-            );
-        } else {
-            $newCells = $this->calculateNewCellsSnake(
-                $character,
-                $cellsToOpen,
-                $mapModel,
-                $biomeModel,
-                $exploredCellsModel,
-                $task,
-                $startCoords
-            );
-        }
+        // 8) scout-map-reveal-1202: оба режима — одно компактное пятно кольцами от центра.
+        $patch = $this->revealPatch(
+            $character,
+            $cellsToOpen,
+            $exploredCellsModel,
+            $task,
+            $startCoords
+        );
 
         // 9) Формируем итоговое сообщение
-        $text = $this->formatExplorationResultMessage($newCells, $hoursSpent, $cellsToOpen);
+        $text = $this->formatExplorationResultMessage($patch, $hoursSpent, $cellsToOpen, $startCoords !== null);
 
         // 10) Inline-кнопки для дальнейших действий
         $keyboard = [
@@ -172,287 +156,183 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         }
 
         // 12) Запускаем PvP-обнаружение
-        $this->playerDetectionService->detectNearbyPlayers($character['id']);
+        $this->playerDetectionService->detectNearbyPlayers($character->id);
     }
 
     /**
-     * Алгоритм "змейки" (старый вариант) с движением по горизонтали.
+     * scout-map-reveal-1202: раскрывает одно компактное пятно вокруг центра.
+     *
+     * Центр — заданная точка (зажата в границы мира) или клетка персонажа. Клетки берутся
+     * кольцами от центра, ближние первыми (по квадрату расстояния; внутри кольца — по y, x,
+     * детерминированно), в пределах круга радиуса `robots.exploration.max_radius`. Уже
+     * разведанные пропускаются и не считаются. Стоп — на `$cellsToOpen` новых клетках или на
+     * пределе радиуса. Число в ответе — строки, реально вставленные в `explored_cells`.
+     *
+     * Один SQL на квадрат (2R+1)² с признаком «уже разведано» через EXISTS по индексу
+     * `explored_cells(character_id, map_cell_id)`; дальше — в памяти.
+     *
+     * @param array<string,mixed>     $task
+     * @param array{x:int,y:int}|null $startCoords
+     *
+     * @return array{center: array{x:int,y:int}|null, opened: int, biomes: list<string>, radius: int}
      */
-    private function calculateNewCellsSnake(
-        array|\App\Entities\CharacterEntity $character,
+    private function revealPatch(
+        CharacterEntity $character,
         int $cellsToOpen,
-        MapModel $mapModel,
-        BiomeModel $biomeModel,
         ExploredCellsModel $exploredCellsModel,
         array $task,
-        ?array $startCoords = null
+        ?array $startCoords
     ): array {
-        $newCells = [];
+        $radius = $this->robotService->explorationMaxRadius();
+        $result = ['center' => null, 'opened' => 0, 'biomes' => [], 'radius' => $radius];
+
         if ($startCoords !== null) {
-            $x = $startCoords['x'];
-            $y = $startCoords['y'];
+            $centerX = max(ExploredCellsModel::WORLD_MIN, min(ExploredCellsModel::WORLD_MAX, $startCoords['x']));
+            $centerY = max(ExploredCellsModel::WORLD_MIN, min(ExploredCellsModel::WORLD_MAX, $startCoords['y']));
         } else {
-            $currentCell = $mapModel
-                ->where('cell_number', $character['cell_number'])
-                ->first();
-            if (!$currentCell) {
-                return $newCells;
+            $here = \Config\Database::connect()->query(
+                'SELECT coordinate_x, coordinate_y FROM map WHERE cell_number = ? LIMIT 1',
+                [(int) $character->cell_number]
+            );
+            $currentCell = $here instanceof \CodeIgniter\Database\BaseResult ? $here->getRowArray() : null;
+            if (! is_array($currentCell) || ! is_numeric($currentCell['coordinate_x'] ?? null) || ! is_numeric($currentCell['coordinate_y'] ?? null)) {
+                return $result;
             }
-            $x = $currentCell['coordinate_x'];
-            $y = $currentCell['coordinate_y'];
+            $centerX = (int) $currentCell['coordinate_x'];
+            $centerY = (int) $currentCell['coordinate_y'];
+        }
+        $result['center'] = ['x' => $centerX, 'y' => $centerY];
+
+        if ($cellsToOpen <= 0) {
+            return $result;
         }
 
-        $goingRight = true;
-        $openedCount = 0;
-        $characterId    = $character['id'];
-        $telegramUserId = $task['telegram_user_id'];
+        $characterId = $character->id;
+        $db          = \Config\Database::connect();
+        $query       = $db->query(
+            'SELECT m.cell_number, m.coordinate_x, m.coordinate_y, m.biome_id,
+                    EXISTS(SELECT 1 FROM explored_cells e WHERE e.character_id = ? AND e.map_cell_id = m.cell_number) AS explored
+             FROM map m
+             WHERE m.coordinate_x BETWEEN ? AND ? AND m.coordinate_y BETWEEN ? AND ?',
+            [
+                $characterId,
+                max(ExploredCellsModel::WORLD_MIN, $centerX - $radius),
+                min(ExploredCellsModel::WORLD_MAX, $centerX + $radius),
+                max(ExploredCellsModel::WORLD_MIN, $centerY - $radius),
+                min(ExploredCellsModel::WORLD_MAX, $centerY + $radius),
+            ]
+        );
+        if (! $query instanceof \CodeIgniter\Database\BaseResult) {
+            return $result;
+        }
 
-        while ($openedCount < $cellsToOpen) {
-            if ($y < 0) {
-                break;
+        $r2         = $radius * $radius;
+        $candidates = [];
+        $seen       = [];
+        $int        = static fn (mixed $v): int => is_numeric($v) ? (int) $v : 0;
+        foreach ($query->getResultArray() as $row) {
+            if (! is_array($row) || $int($row['explored'] ?? 0) === 1) {
+                continue;
             }
-            if ($x == 1 && $y == 1) {
-                $y = 1000;
+            $cn = $int($row['cell_number'] ?? 0);
+            if ($cn <= 0 || isset($seen[$cn])) {
+                continue;
             }
-
-            $cell = $mapModel
-                ->where('coordinate_x', $x)
-                ->where('coordinate_y', $y)
-                ->first();
-
-            if ($cell) {
-                $alreadyOpened = $exploredCellsModel
-                    ->where('character_id', $characterId)
-                    ->where('map_cell_id', $cell['cell_number'])
-                    ->first();
-
-                if (!$alreadyOpened) {
-                    $biome     = $biomeModel->find($cell['biome_id']);
-                    $biomeName = $biome ? $biome['name'] : 'Неизвестный биом';
-
-                    $newCells[] = [
-                        'cell_number' => $cell['cell_number'],
-                        'coordinates' => "X={$x}, Y={$y}",
-                        'biome'       => $biomeName,
-                        'biome_id'    => $cell['biome_id'],
-                    ];
-
-                    $exploredCellsModel->insert([
-                        'character_id'     => $characterId,
-                        'telegram_user_id' => $telegramUserId,
-                        'map_cell_id'      => $cell['cell_number'],
-                        'biome_id'         => $cell['biome_id'],
-                        'character_level'  => $character['level'],
-                    ]);
-
-                    $openedCount++;
-                    if ($openedCount >= $cellsToOpen) {
-                        break;
-                    }
-                }
+            $x  = $int($row['coordinate_x'] ?? 0);
+            $y  = $int($row['coordinate_y'] ?? 0);
+            $d2 = ($x - $centerX) ** 2 + ($y - $centerY) ** 2;
+            if ($d2 > $r2) {
+                continue;
             }
-            if ($goingRight) {
-                if ($x < 1000) {
-                    $x++;
-                } else {
-                    $y--;
-                    $goingRight = false;
-                }
-            } else {
-                if ($x > 0) {
-                    $x--;
-                } else {
-                    $y--;
-                    $goingRight = true;
+            $seen[$cn]    = true;
+            $candidates[] = ['d2' => $d2, 'x' => $x, 'y' => $y, 'cell' => $cn, 'biome' => $int($row['biome_id'] ?? 0)];
+        }
+        usort($candidates, static fn (array $a, array $b): int => [$a['d2'], $a['y'], $a['x']] <=> [$b['d2'], $b['y'], $b['x']]);
+        $picked = array_slice($candidates, 0, $cellsToOpen);
+        if ($picked === []) {
+            return $result;
+        }
+
+        /** @var array<int,string> $biomesById */
+        $biomesById  = [];
+        $biomeResult = $db->query('SELECT id, name FROM biomes');
+        if ($biomeResult instanceof \CodeIgniter\Database\BaseResult) {
+            foreach ($biomeResult->getResultArray() as $b) {
+                if (is_array($b) && is_string($b['name'] ?? null)) {
+                    $biomesById[$int($b['id'] ?? 0)] = $b['name'];
                 }
             }
         }
 
-        return $newCells;
+        $now            = date('Y-m-d H:i:s');
+        $telegramUserId = is_numeric($task['telegram_user_id'] ?? null) ? (int) $task['telegram_user_id'] : null;
+        $level          = $character->level;
+        $rows           = [];
+        $biomes         = [];
+        foreach ($picked as $c) {
+            $rows[] = [
+                'character_id'     => $characterId,
+                'telegram_user_id' => $telegramUserId,
+                'map_cell_id'      => $c['cell'],
+                'biome_id'         => $c['biome'],
+                'character_level'  => $level,
+                'created_at'       => $now,
+                'updated_at'       => $now,
+            ];
+            $biomes[$biomesById[$c['biome']] ?? 'Неизвестный биом'] = true;
+        }
+
+        $inserted         = $exploredCellsModel->insertBatch($rows);
+        $result['opened'] = is_int($inserted) ? $inserted : 0;
+        $result['biomes'] = $result['opened'] > 0 ? array_keys($biomes) : [];
+
+        return $result;
     }
 
     /**
-     * Новый метод кругового исследования ячеек.
+     * Итог разведки: центр пятна и честное число новых клеток; если открыто меньше плана —
+     * прямо говорит, что рядом всё разведано, и предлагает другие координаты. Legacy Markdown.
      *
-     * Если заданы стартовые координаты, то от них выбираются точки по кругу.
-     * При этом не проверяются занятость ячейки чужой базой или изученность – все ячейки в круге помечаются как изученные.
-     *
-     * @param array|\App\Entities\CharacterEntity $character Данные персонажа.
-     * @param int $cellsToOpen Количество ячеек для открытия.
-     * @param MapModel $mapModel Модель карты.
-     * @param ExploredCellsModel $exploredCellsModel Модель изученных ячеек.
-     * @param array $task Данные задачи (для telegram_user_id).
-     * @param array|null $startCoords Стартовые координаты в виде ['x' => ..., 'y' => ...].
-     * @return array Массив найденных ячеек.
-     */
-    private function calculateNewCellsCircle(
-        array|\App\Entities\CharacterEntity $character,
-        int $cellsToOpen,
-        MapModel $mapModel,
-        ExploredCellsModel $exploredCellsModel,
-        array $task,
-        ?array $startCoords = null
-    ): array {
-        $newCells = [];
-
-        // 1) Центр
-        if ($startCoords !== null) {
-            $centerX = $startCoords['x'];
-            $centerY = $startCoords['y'];
-        } else {
-            $currentCell = $mapModel->where('cell_number', $character['cell_number'])->first();
-            if (!$currentCell) {
-                return $newCells;
-            }
-            $centerX = $currentCell['coordinate_x'];
-            $centerY = $currentCell['coordinate_y'];
-        }
-
-        // Учитываем, что в БД карта от 0 до 999
-        $centerX = max(0, min(999, $centerX));
-        $centerY = max(0, min(999, $centerY));
-
-        $visited = [];
-        $characterId    = $character['id'];
-        $telegramUserId = $task['telegram_user_id'];
-
-        $countOpened = 0;
-        $r = 0;
-
-        // v0.51.27 perf: pre-load усі biomes (~9 rows) як id→row map.
-        // Раніше: `new BiomeModel()` + `find()` per-cell всередині triple-loop.
-        $biomeModel = new BiomeModel();
-        $biomesById = [];
-        foreach ($biomeModel->findAll() as $b) {
-            $biomesById[(int) $b['id']] = $b;
-        }
-
-        // v0.51.27 perf: pre-load existing explored cells map для character (set lookup).
-        // Раніше: per-cell `WHERE character_id AND map_cell_id` query.
-        $existingCells = $exploredCellsModel
-            ->where('character_id', $characterId)
-            ->findAll();
-        $exploredSet = [];
-        foreach ($existingCells as $ec) {
-            $exploredSet[(int) $ec['map_cell_id']] = true;
-        }
-
-        while ($countOpened < $cellsToOpen) {
-            // Допустим, если r превысит 999 — хватит
-            if ($r > 999) {
-                break;
-            }
-
-            // Границы обхода по x,y
-            $xMin = max(0, $centerX - $r);
-            $xMax = min(999, $centerX + $r);
-            $yMin = max(0, $centerY - $r);
-            $yMax = max(999, $centerY + $r);
-            $yMax = min(999, $yMax);
-
-            // v0.51.27 perf: 1 SQL bounding-box fetch на ring замість per-cell queries.
-            $rows = $mapModel
-                ->where('coordinate_x >=', $xMin)
-                ->where('coordinate_x <=', $xMax)
-                ->where('coordinate_y >=', $yMin)
-                ->where('coordinate_y <=', $yMax)
-                ->findAll();
-            $cellsByXY = [];
-            foreach ($rows as $row) {
-                $cellsByXY[((int) $row['coordinate_x']) . '_' . ((int) $row['coordinate_y'])] = $row;
-            }
-
-            for ($x = $xMin; $x <= $xMax; $x++) {
-                for ($y = $yMin; $y <= $yMax; $y++) {
-
-                    $key = "{$x}_{$y}";
-                    if (isset($visited[$key])) {
-                        continue;
-                    }
-
-                    // Перевіряємо, чи (x, y) у крузі радіусу r
-                    $dx = $x - $centerX;
-                    $dy = $y - $centerY;
-                    if (($dx * $dx + $dy * $dy) > ($r * $r)) {
-                        continue;
-                    }
-                    $visited[$key] = true;
-
-                    $cell = $cellsByXY[$key] ?? null;
-                    if (!$cell) {
-                        continue;
-                    }
-
-                    $bId   = (int) $cell['biome_id'];
-                    $biome = $biomesById[$bId] ?? null;
-                    $biomeName = $biome ? $biome['name'] : 'Неизвестный биом';
-
-                    $newCells[] = [
-                        'cell_number' => $cell['cell_number'],
-                        'coordinates' => "X={$x}, Y={$y}",
-                        'biome'       => $biomeName,
-                        'biome_id'    => $bId,
-                    ];
-
-                    // Insert у explored_cells якщо ще не існує (preloaded set).
-                    $cellNum = (int) $cell['cell_number'];
-                    if (!isset($exploredSet[$cellNum])) {
-                        $exploredCellsModel->insert([
-                            'character_id'     => $characterId,
-                            'telegram_user_id' => $telegramUserId,
-                            'map_cell_id'      => $cellNum,
-                            'biome_id'         => $bId,
-                            'character_level'  => $character['level'],
-                        ]);
-                        $exploredSet[$cellNum] = true;
-                    }
-
-                    $countOpened++;
-                    if ($countOpened >= $cellsToOpen) {
-                        return $newCells;
-                    }
-                }
-            }
-
-            $r++;
-        }
-
-        return $newCells;
-    }
-
-    /**
-     * Формирует итоговое сообщение с результатами исследования.
+     * @param array{center: array{x:int,y:int}|null, opened: int, biomes: list<string>, radius: int} $patch
      */
     private function formatExplorationResultMessage(
-        array $newCells,
+        array $patch,
         float $hoursSpent,
-        int $cellsToOpen
+        int $cellsToOpen,
+        bool $byCoordinates
     ): string {
-        $countOpened = count($newCells);
-        $biomeNames   = array_column($newCells, 'biome');
-        $uniqueBiomes = array_unique($biomeNames);
+        $opened = $patch['opened'];
 
         $wholeHours = floor($hoursSpent);
-        $decimalPart = $hoursSpent - $wholeHours;
-        $minutes = floor($decimalPart * 60);
-        $hoursSpentFormatted = "{$wholeHours} ч {$minutes} мин";
+        $minutes    = floor(($hoursSpent - $wholeHours) * 60);
 
         $msg = "🚀 *Исследование роботом завершено!* 🤖\n\n"
-            . "Задача длилась примерно: `{$hoursSpentFormatted}`.\n"
-            . "Планировалось открыть *{$cellsToOpen}* ячеек,\n"
-            . "Фактически удалось открыть: *{$countOpened}*\n\n";
+            . "Задача длилась примерно: `{$wholeHours} ч {$minutes} мин`.\n";
 
-        if ($countOpened > 0) {
-            $msg .= "Среди них встречаются биомы:\n";
-            foreach ($uniqueBiomes as $b) {
-                $msg .= " - *{$b}*\n";
-            }
-        } else {
-            $msg .= "_К сожалению, не удалось найти новые ячейки._\n";
+        if ($patch['center'] !== null) {
+            $c    = $patch['center'];
+            $msg .= $byCoordinates
+                ? "Робот разведал район вокруг точки *X={$c['x']}, Y={$c['y']}*.\n"
+                : "Робот разведал район вокруг тебя: *X={$c['x']}, Y={$c['y']}*.\n";
+        }
+        $msg .= "Новых клеток на карте: *{$opened}*\n";
+
+        if ($opened < $cellsToOpen) {
+            $msg .= $opened === 0
+                ? "\nРядом всё уже разведано: в пределах дальности робота новых клеток не нашлось. "
+                : "\nРядом почти всё уже разведано: в пределах дальности робота нашлось только *{$opened}* из *{$cellsToOpen}* запланированных. ";
+            $msg .= "Чтобы открыть больше, запусти робота по другим координатам.\n";
         }
 
-        $msg .= "\n🔎 Надеюсь, эти данные помогут тебе в дальнейшем путешествии!";
-        return $msg;
+        if ($patch['biomes'] !== []) {
+            $msg .= "\nСреди них встречаются биомы:\n";
+            foreach ($patch['biomes'] as $b) {
+                $msg .= " - *{$b}*\n";
+            }
+            $msg .= "\n🗺 Открытые клетки уже видны на карте вокруг этой точки.";
+        }
+
+        return rtrim($msg, "\n");
     }
 
     /**
