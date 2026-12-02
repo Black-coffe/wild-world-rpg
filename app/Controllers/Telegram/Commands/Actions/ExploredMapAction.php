@@ -124,7 +124,7 @@ final class ExploredMapAction extends BaseAction
             . "— прямоугольник {$s['width']}×{$s['height']}\n\n";
 
         $around = ($playerX !== null && $playerY !== null) ? 'вокруг тебя' : 'вокруг середины разведанного';
-        $text  .= "🗺 На картинке — район {$around}: {$bounds} ({$side} клеток); "
+        $text  .= "🗺 Показан район {$around}: {$bounds} ({$side} клеток); "
             . "всего разведано *" . $all . "*\n\n";
 
         if ($s['biomes'] !== []) {

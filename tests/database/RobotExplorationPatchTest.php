@@ -43,11 +43,12 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         '2024-05-23-090819_CreateBuildingsTable',
         '2024-05-27-105534_CreateCharacterBuildingsTable',
         '2026-05-19-100000_CreateGameSettingsTable',
+        '2024-04-16-100640_CreateCraftedItemsTable',
     ];
 
     private const TABLES = [
         'biomes', 'map', 'telegram_users', 'characters', 'explored_cells', 'factions', 'buildings',
-        'character_buildings', 'game_settings',
+        'character_buildings', 'game_settings', 'crafted_items',
     ];
 
     private const CHAT_ID = 777000222;
@@ -271,29 +272,94 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         $this->assertStringContainsString('уже разведано', $text);
     }
 
-    public function testMaxRadiusDefaultsToSixty(): void
+    public function testMaxRadiusDefaultsToSeventy(): void
     {
-        $this->assertSame(60, (new RobotService())->explorationMaxRadius());
+        $this->assertSame(70, (new RobotService())->explorationMaxRadius());
         $this->seedMaxRadius(25);
         $this->assertSame(25, (new RobotService())->explorationMaxRadius());
     }
 
+    /**
+     * Review round 1: самый длинный запуск на дефолтах — мастерская L10 (6 ч × 10 = 60 ч),
+     * T2 Разведчик (×1.6): 60 × (50 + 9 × 10) × 1.6 = 13 440 клеток. Дефолтный радиус должен
+     * вмещать его на неразведанной земле целиком (круг радиуса 60 — лишь ~11 300 клеток).
+     */
+    public function testDefaultRadiusHoldsTheLongestRunOnUnexploredGround(): void
+    {
+        $now  = date('Y-m-d H:i:s');
+        $rows = [];
+        for ($y = 225; $y <= 375; $y++) {
+            for ($x = 225; $x <= 375; $x++) {
+                $rows[] = ['id' => self::cell($x, $y), 'cell_number' => self::cell($x, $y), 'coordinate_x' => $x, 'coordinate_y' => $y, 'biome_id' => 1, 'created_at' => $now, 'updated_at' => $now];
+            }
+        }
+        foreach (array_chunk($rows, 2000) as $chunk) {
+            $this->conn->table('map')->insertBatch($chunk);
+        }
+        $this->conn->table('buildings')->insert([
+            'name_ru' => 'Мастерская робототехники', 'name_en' => 'RoboticsWorkshop', 'building_type' => 'engineering',
+            'hp' => 100, 'construction_time' => 1, 'tax' => 0, 'usage' => 'personal', 'required_resources' => '{}',
+        ]);
+        $buildingId = (int) $this->conn->insertID();
+        $this->conn->table('character_buildings')->insert([
+            'character_id' => $this->charId, 'building_id' => $buildingId, 'map_cell_id' => self::cell(50, 50),
+            'character_level_during_construction' => 5, 'hp' => 100, 'level' => 10, 'built_at' => $now,
+            'building_type' => 'engineering', 'tax' => 0, 'usage' => 'personal', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $this->conn->table('crafted_items')->insert(['name_rus' => 'Робот-разведчик', 'name_eng' => 'RobotScout']);
+        $robotId = (int) $this->conn->insertID();
+
+        $since   = $this->lastId();
+        $handler = new PatchSpyExploration(new RobotService());
+        $prop    = new \ReflectionProperty(CompleteRobotExplorationHandler::class, 'playerDetectionService');
+        $prop->setValue($handler, new PatchStubDetector());
+        $start = time() - 60 * 3600;
+        $handler->handle([
+            'id' => 1, 'character_id' => $this->charId, 'telegram_user_id' => $this->tgUserId,
+            'start_time' => date('Y-m-d H:i:s', $start), 'end_time' => date('Y-m-d H:i:s', $start + 60 * 3600),
+            'task_settings' => json_encode(['coordinates' => ['x' => 300, 'y' => 300], 'crafted_item_id' => $robotId]),
+        ]);
+
+        $this->assertCount(13440, $this->newCells($since), 'planned 13 440, all opened within the default radius');
+        $text = $this->text();
+        $this->assertStringContainsString('Новых клеток на карте: *13440*', $text);
+        $this->assertStringNotContainsString('уже разведано', $text);
+    }
+
+    /** Review round 1: префиксы трёх миграций спеки не совпадают ни с одной другой миграцией. */
+    public function testSpecMigrationPrefixesAreUnique(): void
+    {
+        $files    = array_map('basename', glob(APPPATH . 'Database/Migrations/*.php') ?: []);
+        $prefixes = array_count_values(array_map(static fn (string $f): string => explode('_', $f, 2)[0], $files));
+        foreach (['SeedRobotExplorationMaxRadius', 'SeedRobotExplorerPatchTip', 'SeedExploredMapWindowSize'] as $class) {
+            $mine = array_values(array_filter($files, static fn (string $f): bool => str_ends_with($f, '_' . $class . '.php')));
+            $this->assertCount(1, $mine, $class);
+            $prefix = explode('_', $mine[0], 2)[0];
+            $this->assertSame(1, $prefixes[$prefix], "{$class}: prefix {$prefix} is shared with another migration");
+        }
+    }
+
     public function testSeedMigrationMatchesCodeDefaultAndIsIdempotent(): void
     {
-        $m = $this->migration('2026-12-02-100000_SeedRobotExplorationMaxRadius', null);
+        $file = array_values(array_filter(
+            array_map('basename', glob(APPPATH . 'Database/Migrations/*_SeedRobotExplorationMaxRadius.php') ?: []),
+        ));
+        $this->assertCount(1, $file);
+        $m = $this->migration(substr($file[0], 0, -4), null);
         $m->up();
         $m->up();
         $rows = $this->conn->table('game_settings')->where('setting_key', 'robots.exploration.max_radius')->get()->getResultArray();
         $this->assertCount(1, $rows);
         $row = $rows[0];
-        $this->assertSame(60, (int) $row['value_int']);
-        $this->assertSame('60', $row['default_value_text']);
+        $this->assertSame(70, (int) $row['value_int']);
+        $this->assertSame('70', $row['default_value_text']);
         foreach (['rationale_text', 'effect_text', 'above_effect_text', 'below_effect_text'] as $f) {
             $this->assertNotSame('', trim((string) $row[$f]), $f);
         }
-        $this->assertSame(['30', '100', '10', '300'], [$row['recommended_min'], $row['recommended_max'], $row['hard_min'], $row['hard_max']]);
+        // hard_max 150: квадрат выборки (2R+1)² ≤ 301² ≈ 90 тыс. строк — в памяти PHP безопасно.
+        $this->assertSame(['40', '100', '10', '150'], [$row['recommended_min'], $row['recommended_max'], $row['hard_min'], $row['hard_max']]);
         $this->cleanCache();
-        $this->assertSame(60, (new RobotService())->explorationMaxRadius());
+        $this->assertSame(70, (new RobotService())->explorationMaxRadius());
     }
 }
 

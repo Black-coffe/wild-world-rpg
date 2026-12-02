@@ -226,7 +226,8 @@ final class ExploredMapWindowTest extends CIUnitTestCase
 
         $this->assertSame(1015, $this->explored);
         $this->assertStringContainsString('Открыто клеток: *1 015*', $text, 'total count, not the windowed one');
-        $this->assertStringContainsString('район вокруг тебя', $text);
+        $this->assertStringContainsString('🗺 Показан район вокруг тебя', $text, 'true with and without the picture');
+        $this->assertStringNotContainsString('На картинке —', $text, 'media-off and /play: no picture on screen');
         $this->assertStringContainsString('всего разведано *1 015*', $text);
         $this->assertStringContainsString('`X 0–199`, `Y 0–199`', $text, 'window bounds named in text (media-off)');
         $this->assertLessThanOrEqual(1024, mb_strlen($text), 'caption limit');

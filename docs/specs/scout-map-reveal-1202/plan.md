@@ -33,7 +33,8 @@ Report the real number and the centre. Rename the "random" button and fix its de
   - outside: phpstan-baseline.neon — the handler's legacy ignore entries no longer matched after the snake/circle
     code was removed; baseline regenerated, the diff only drops this handler's 24 entries.
   - files: app/TaskHandlers/CompleteRobotExplorationHandler.php, app/Services/Player/RobotService.php,
-    app/Database/Migrations/2026-12-02-100000_SeedRobotExplorationMaxRadius.php,
+    app/Database/Migrations/2026-12-02-100300_SeedRobotExplorationMaxRadius.php (review round 1: renamed from
+    100000, a prefix FixDraftCartHonestMinusText already holds; default 70, soft 40..100, hard 10..150),
     tests/database/RobotExplorationPatchTest.php, mmorpg-vault/tech-writing/tasks/CompleteRobotExplorationHandler.md,
     mmorpg-vault/tech-writing/services/RobotService.md (if present)
   - test first: DB test with a small map; (a) no-coordinates launch: player at (50,50) with an explored 5×5 block

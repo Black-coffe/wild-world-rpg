@@ -86,7 +86,7 @@ final class RobotService
      */
     public function explorationMaxRadius(): int
     {
-        return max(1, $this->intSetting('robots.exploration.max_radius', 60));
+        return max(1, $this->intSetting('robots.exploration.max_radius', 70));
     }
 
     /** ±N% разброс к итоговому количеству ресурсов добычи. */
