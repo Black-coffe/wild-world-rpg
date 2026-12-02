@@ -1,4 +1,5 @@
 # Robot explorer: patch centred on the launch point (plan)
+**Shipped:** 2026-12-02, fbccfc35
 **Brief:** [brief.md](brief.md) · **Branch:** `vulyk/scout-launch-centre-1202` · **Approved:** «Одобряю (Рекомендую)», 2026-12-02
 
 ## Goal
