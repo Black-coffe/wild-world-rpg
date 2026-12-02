@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\World;
 
+use App\Services\GameSettings\GameSettingsService;
 use Config\Database;
 
 /**
@@ -18,13 +19,17 @@ use Config\Database;
  *
  * Что делает этот сервис:
  *  - {@see summary()} — числа для текста (медиа-off: весь смысл обязан быть в тексте);
- *  - {@see renderPng()} — картинка: прямоугольник по границам исследованного, открытые
- *    клетки в цвете биома, закрытые внутри рамки — тёмные, позиция игрока — красная.
+ *  - {@see renderPng()} — картинка: квадратное окно вокруг игрока, открытые клетки в цвете
+ *    биома, закрытые внутри рамки — тёмные, позиция игрока — красная.
  *
- * Почему рисуем bbox, а не весь мир. Открытая область у живого игрока — сотни-тысячи
- * клеток из миллиона: на карте мира это несколько пикселей в углу, то есть картинка,
- * которая ничего не показывает. Прямоугольник по своим границам масштабируется под
- * размер холста и читается.
+ * Почему окно вокруг игрока, а не весь мир и не bbox. Открытая область у живого игрока —
+ * сотни-тысячи клеток из миллиона: на карте мира это несколько пикселей в углу. Прямоугольник
+ * по границам разведанного (так было до scout-map-reveal-1202) ломался на старых «змейках»
+ * робота-исследователя: линия в 1 клетку до x=999 растягивала его на весь остров, и район
+ * игрока сжимался в полоску по пикселю на клетку. Теперь рисуется квадрат стороны
+ * `explored_map.window_size` (GameSettings) с игроком в центре, зажатый в края мира;
+ * клетки выбираются диапазоном x/y в SQL. Данные не трогаются, `summary()` по-прежнему
+ * считает всё разведанное.
  *
  * `explored_cells.map_cell_id` хранит `map.cell_number` (не `map.id`, вопреки FK) —
  * так пишет `ExploredCellsModel::revealAround`, по нему и джойним.
@@ -50,6 +55,16 @@ final class ExploredMapService
 
     /** Предел строк на выборку — страховка от рендера гигантской области. */
     private const ROW_LIMIT = 400000;
+
+    /** Fallback стороны окна, если ключа `explored_map.window_size` нет (seed-миграция S3). */
+    private const DEFAULT_WINDOW_SIZE = 200;
+
+    private GameSettingsService $settings;
+
+    public function __construct(?GameSettingsService $settings = null)
+    {
+        $this->settings = $settings ?? new GameSettingsService();
+    }
 
     /**
      * Числа для caption'а: сколько открыто, где границы, какие биомы попались.
@@ -155,30 +170,8 @@ final class ExploredMapService
             return null;
         }
 
-        $window = $this->window($summary['min_x'], $summary['max_x'], $summary['min_y'], $summary['max_y']);
-
-        $db    = Database::connect();
-        $query = $db->query(
-            'SELECT m.coordinate_x AS x, m.coordinate_y AS y, m.biome_id AS biome_id
-             FROM explored_cells e
-             INNER JOIN map m ON m.cell_number = e.map_cell_id
-             WHERE e.character_id = ?
-             LIMIT ' . self::ROW_LIMIT,
-            [$characterId]
-        );
-
-        if (! $query instanceof \CodeIgniter\Database\BaseResult) {
-            return null;
-        }
-
-        $cells = [];
-        foreach ($query->getResultArray() as $cell) {
-            $cells[] = [
-                'x'        => $this->asInt($cell['x'] ?? null),
-                'y'        => $this->asInt($cell['y'] ?? null),
-                'biome_id' => $this->asInt($cell['biome_id'] ?? null),
-            ];
-        }
+        $window = $this->viewWindow($summary, $playerX, $playerY);
+        $cells  = $this->windowCells($characterId, $window);
 
         $im = $this->drawImage($window, $cells, $playerX, $playerY);
         if ($im === null) {
@@ -294,6 +287,107 @@ final class ExploredMapService
         }
 
         return $im;
+    }
+
+    /**
+     * Сторона окна картинки в клетках — `explored_map.window_size` (GameSettings, ADR-024),
+     * fallback 200. Зажата в 1..WORLD_SIDE: больше мира окно быть не может.
+     */
+    public function windowSize(): int
+    {
+        $v    = $this->settings->get('explored_map.window_size', self::DEFAULT_WINDOW_SIZE);
+        $size = is_numeric($v) ? (int) $v : self::DEFAULT_WINDOW_SIZE;
+
+        return max(1, min(self::WORLD_SIDE, $size));
+    }
+
+    /**
+     * Квадрат стороны `$size` с игроком в центре, зажатый в мир 0..999 сдвигом, а не обрезкой:
+     * у края карты окно остаётся того же размера, игрок просто смещается от центра.
+     *
+     * @return array{min_x: int, max_x: int, min_y: int, max_y: int}
+     */
+    public function playerWindow(int $x, int $y, int $size): array
+    {
+        $size = max(1, min(self::WORLD_SIDE, $size));
+        [$minX, $maxX] = $this->axisWindow($x, $size);
+        [$minY, $maxY] = $this->axisWindow($y, $size);
+
+        return ['min_x' => $minX, 'max_x' => $maxX, 'min_y' => $minY, 'max_y' => $maxY];
+    }
+
+    /**
+     * Окно, которое рисует {@see renderPng()}: квадрат вокруг игрока; без позиции игрока —
+     * вокруг середины разведанного (тот же размер), чтобы картинка оставалась читаемой.
+     *
+     * @param array{explored: int, min_x: int, max_x: int, min_y: int, max_y: int} $summary
+     * @return array{min_x: int, max_x: int, min_y: int, max_y: int}
+     */
+    public function viewWindow(array $summary, ?int $playerX, ?int $playerY): array
+    {
+        $size = $this->windowSize();
+        if ($playerX !== null && $playerY !== null) {
+            return $this->playerWindow($playerX, $playerY, $size);
+        }
+
+        return $this->playerWindow(
+            intdiv($summary['min_x'] + $summary['max_x'], 2),
+            intdiv($summary['min_y'] + $summary['max_y'], 2),
+            $size
+        );
+    }
+
+    /**
+     * Разведанные клетки персонажа внутри окна — фильтр диапазоном x/y в SQL, а не загрузка
+     * всего разведанного с отсевом в PHP.
+     *
+     * @param array{min_x: int, max_x: int, min_y: int, max_y: int} $window
+     * @return list<array{x: int, y: int, biome_id: int}>
+     */
+    public function windowCells(int $characterId, array $window): array
+    {
+        if ($characterId <= 0) {
+            return [];
+        }
+
+        $query = Database::connect()->query(
+            'SELECT m.coordinate_x AS x, m.coordinate_y AS y, m.biome_id AS biome_id
+             FROM explored_cells e
+             INNER JOIN map m ON m.cell_number = e.map_cell_id
+             WHERE e.character_id = ?
+               AND m.coordinate_x BETWEEN ? AND ?
+               AND m.coordinate_y BETWEEN ? AND ?
+             LIMIT ' . self::ROW_LIMIT,
+            [$characterId, $window['min_x'], $window['max_x'], $window['min_y'], $window['max_y']]
+        );
+
+        if (! $query instanceof \CodeIgniter\Database\BaseResult) {
+            return [];
+        }
+
+        $cells = [];
+        foreach ($query->getResultArray() as $cell) {
+            $cells[] = [
+                'x'        => $this->asInt($cell['x'] ?? null),
+                'y'        => $this->asInt($cell['y'] ?? null),
+                'biome_id' => $this->asInt($cell['biome_id'] ?? null),
+            ];
+        }
+
+        return $cells;
+    }
+
+    /**
+     * Отрезок оси длиной `$size` с точкой посередине, сдвинутый внутрь 0..999.
+     *
+     * @return array{0: int, 1: int}
+     */
+    private function axisWindow(int $center, int $size): array
+    {
+        $min = $center - intdiv($size, 2);
+        $min = max(self::WORLD_MIN, min(self::WORLD_MAX - $size + 1, $min));
+
+        return [$min, $min + $size - 1];
     }
 
     private function asInt(mixed $value): int

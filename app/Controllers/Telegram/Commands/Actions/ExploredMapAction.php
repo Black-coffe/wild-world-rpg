@@ -65,7 +65,8 @@ final class ExploredMapAction extends BaseAction
 
         [$playerX, $playerY] = $this->playerPosition($character);
 
-        $text = $this->caption($summary, $playerX, $playerY);
+        $window = $this->service->viewWindow($summary, $playerX, $playerY);
+        $text   = self::captionFor($summary, $window, $playerX, $playerY);
 
         $keyboard = json_encode(['inline_keyboard' => [
             [
@@ -100,22 +101,36 @@ final class ExploredMapAction extends BaseAction
     }
 
     /**
+     * Caption экрана. Публичный и статический — проверяется тестом без CallbackQuery
+     * (`tests/database/ExploredMapWindowTest.php`); тот же текст видит и /play.
+     *
+     * Картинка показывает только окно вокруг игрока (scout-map-reveal-1202), поэтому текст
+     * называет границы окна и отдельно — сколько разведано всего: число не урезается окном.
+     *
      * @param array{explored:int, percent:float, min_x:int, max_x:int, min_y:int, max_y:int, width:int, height:int, biomes:list<array{name:string, cells:int}>} $s
+     * @param array{min_x:int, max_x:int, min_y:int, max_y:int} $window
      */
-    private function caption(array $s, ?int $playerX, ?int $playerY): string
+    public static function captionFor(array $s, array $window, ?int $playerX, ?int $playerY): string
     {
-        $total = ExploredMapService::WORLD_SIDE * ExploredMapService::WORLD_SIDE;
+        $total  = ExploredMapService::WORLD_SIDE * ExploredMapService::WORLD_SIDE;
+        $all    = self::fmt($s['explored']);
+        $side   = ($window['max_x'] - $window['min_x'] + 1) . '×' . ($window['max_y'] - $window['min_y'] + 1);
+        $bounds = "`X {$window['min_x']}–{$window['max_x']}`, `Y {$window['min_y']}–{$window['max_y']}`";
 
         $text = "🔍 *Что я открыл*\n\n"
-            . "Открыто клеток: *" . $this->fmt($s['explored']) . "* из " . $this->fmt($total)
-            . " (" . $this->percent($s['percent']) . "% острова)\n"
+            . "Открыто клеток: *" . $all . "* из " . self::fmt($total)
+            . " (" . self::percent($s['percent']) . "% острова)\n"
             . "Твои границы: `X {$s['min_x']}–{$s['max_x']}`, `Y {$s['min_y']}–{$s['max_y']}` "
             . "— прямоугольник {$s['width']}×{$s['height']}\n\n";
+
+        $around = ($playerX !== null && $playerY !== null) ? 'вокруг тебя' : 'вокруг середины разведанного';
+        $text  .= "🗺 Показан район {$around}: {$bounds} ({$side} клеток); "
+            . "всего разведано *" . $all . "*\n\n";
 
         if ($s['biomes'] !== []) {
             $text .= "Где успел побывать:\n";
             foreach (array_slice($s['biomes'], 0, self::BIOME_LINES) as $b) {
-                $text .= "• {$b['name']} — " . $this->fmt($b['cells']) . " кл.\n";
+                $text .= "• {$b['name']} — " . self::fmt($b['cells']) . " кл.\n";
             }
             if (count($s['biomes']) > self::BIOME_LINES) {
                 $text .= "• …и ещё " . (count($s['biomes']) - self::BIOME_LINES) . " биомов\n";
@@ -155,7 +170,7 @@ final class ExploredMapAction extends BaseAction
         return [$x, $y];
     }
 
-    private function fmt(int $n): string
+    private static function fmt(int $n): string
     {
         return number_format($n, 0, '.', ' ');
     }
@@ -164,7 +179,7 @@ final class ExploredMapAction extends BaseAction
      * Проценты у новичка — сотые доли: округление до целого показало бы «0%»
      * там, где человек только что прошёл сотню клеток.
      */
-    private function percent(float $percent): string
+    private static function percent(float $percent): string
     {
         if ($percent >= 1) {
             return number_format($percent, 1, '.', ' ');
