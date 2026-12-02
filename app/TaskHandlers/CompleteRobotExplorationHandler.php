@@ -23,6 +23,10 @@ use App\Models\CraftedItemsModel;
  * строк. Раньше запуск без координат шёл «змейкой» на восток до края карты (клетки вдали, не видны
  * на карте 12×12), а запуск по координатам считал уже открытые клетки.
  *
+ * scout-launch-centre-1202: запуск без координат сохраняет клетку игрока в task_settings.launch_cell
+ * (StartRobotExplorationAction), и пятно открывается вокруг неё, даже если игрок за часы разведки ушёл.
+ * Старые задачи без launch_cell (или клетка не нашлась на карте) — центр по-прежнему клетка игрока сейчас.
+ *
  * v0.51.21 (F2.9 batch-3): extends BaseTaskHandler (per F2.9 contract).
  * Раніше extends Controller — handler НЕ контроллер.
  * Telegram lazy-init через BaseTaskHandler::telegram(), Request::sendMessage → safeSendMessage.
@@ -34,7 +38,7 @@ use App\Models\CraftedItemsModel;
 #[HandlerKey(
     key: 'complete_robot_exploration',
     displayName: 'Завершение разведки роботом',
-    description: 'Робот-разведчик: открывает компактное пятно карты кольцами вокруг игрока или заданной точки (до предела радиуса).',
+    description: 'Робот-разведчик: открывает компактное пятно карты кольцами вокруг точки запуска или заданной точки (до предела радиуса).',
 )]
 class CompleteRobotExplorationHandler extends BaseTaskHandler
 {
@@ -110,8 +114,10 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         $robotNameEn = $this->resolveRobotNameEn($task);
         $cellsToOpen = (int) floor($cellsToOpen * $this->robotService->explorationCellsMultiplierFor($robotNameEn));
 
-        // 7) Центр пятна: заданная точка (task_settings.coordinates) или клетка персонажа.
+        // 7) Центр пятна: заданная точка (task_settings.coordinates), клетка запуска
+        // (task_settings.launch_cell, scout-launch-centre-1202) или — у старых задач без неё — клетка персонажа.
         $startCoords = null;
+        $launchCell  = null;
         if (!empty($task['task_settings']) && is_string($task['task_settings'])) {
             $settingsArr = json_decode($task['task_settings'], true);
             if (is_array($settingsArr) && isset($settingsArr['coordinates']) && is_array($settingsArr['coordinates'])) {
@@ -121,6 +127,9 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
                     $startCoords = ['x' => (int) $cx, 'y' => (int) $cy];
                 }
             }
+            if (is_array($settingsArr) && is_numeric($settingsArr['launch_cell'] ?? null) && (int) $settingsArr['launch_cell'] > 0) {
+                $launchCell = (int) $settingsArr['launch_cell'];
+            }
         }
 
         // 8) scout-map-reveal-1202: оба режима — одно компактное пятно кольцами от центра.
@@ -129,7 +138,8 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
             $cellsToOpen,
             $exploredCellsModel,
             $task,
-            $startCoords
+            $startCoords,
+            $startCoords === null ? $launchCell : null
         );
 
         // 9) Формируем итоговое сообщение
@@ -162,7 +172,9 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
     /**
      * scout-map-reveal-1202: раскрывает одно компактное пятно вокруг центра.
      *
-     * Центр — заданная точка (зажата в границы мира) или клетка персонажа. Клетки берутся
+     * Центр — заданная точка (зажата в границы мира), клетка запуска `$launchCell` (map.cell_number,
+     * сохранена при запуске без координат; не нашлась на карте — откат) или текущая клетка персонажа
+     * (старые задачи без `launch_cell`). Клетки берутся
      * кольцами от центра, ближние первыми (по квадрату расстояния; внутри кольца — по y, x,
      * детерминированно), в пределах круга радиуса `robots.exploration.max_radius`. Уже
      * разведанные пропускаются и не считаются. Стоп — на `$cellsToOpen` новых клетках или на
@@ -174,32 +186,31 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
      * @param array<string,mixed>     $task
      * @param array{x:int,y:int}|null $startCoords
      *
-     * @return array{center: array{x:int,y:int}|null, opened: int, biomes: list<string>, radius: int}
+     * @return array{center: array{x:int,y:int}|null, opened: int, biomes: list<string>, radius: int, atLaunch: bool}
      */
     private function revealPatch(
         CharacterEntity $character,
         int $cellsToOpen,
         ExploredCellsModel $exploredCellsModel,
         array $task,
-        ?array $startCoords
+        ?array $startCoords,
+        ?int $launchCell = null
     ): array {
         $radius = $this->robotService->explorationMaxRadius();
-        $result = ['center' => null, 'opened' => 0, 'biomes' => [], 'radius' => $radius];
+        $result = ['center' => null, 'opened' => 0, 'biomes' => [], 'radius' => $radius, 'atLaunch' => false];
 
         if ($startCoords !== null) {
             $centerX = max(ExploredCellsModel::WORLD_MIN, min(ExploredCellsModel::WORLD_MAX, $startCoords['x']));
             $centerY = max(ExploredCellsModel::WORLD_MIN, min(ExploredCellsModel::WORLD_MAX, $startCoords['y']));
         } else {
-            $here = \Config\Database::connect()->query(
-                'SELECT coordinate_x, coordinate_y FROM map WHERE cell_number = ? LIMIT 1',
-                [(int) $character->cell_number]
-            );
-            $currentCell = $here instanceof \CodeIgniter\Database\BaseResult ? $here->getRowArray() : null;
-            if (! is_array($currentCell) || ! is_numeric($currentCell['coordinate_x'] ?? null) || ! is_numeric($currentCell['coordinate_y'] ?? null)) {
+            $launch = $launchCell !== null ? $this->cellCoords($launchCell) : null;
+            $centre = $launch ?? $this->cellCoords((int) $character->cell_number);
+            if ($centre === null) {
                 return $result;
             }
-            $centerX = (int) $currentCell['coordinate_x'];
-            $centerY = (int) $currentCell['coordinate_y'];
+            $result['atLaunch'] = $launch !== null;
+            $centerX = $centre['x'];
+            $centerY = $centre['y'];
         }
         $result['center'] = ['x' => $centerX, 'y' => $centerY];
 
@@ -290,10 +301,29 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
     }
 
     /**
+     * Координаты клетки карты по `map.cell_number`; null — клетки нет.
+     *
+     * @return array{x:int,y:int}|null
+     */
+    private function cellCoords(int $cellNumber): ?array
+    {
+        $q   = \Config\Database::connect()->query(
+            'SELECT coordinate_x, coordinate_y FROM map WHERE cell_number = ? LIMIT 1',
+            [$cellNumber]
+        );
+        $row = $q instanceof \CodeIgniter\Database\BaseResult ? $q->getRowArray() : null;
+        if (! is_array($row) || ! is_numeric($row['coordinate_x'] ?? null) || ! is_numeric($row['coordinate_y'] ?? null)) {
+            return null;
+        }
+
+        return ['x' => (int) $row['coordinate_x'], 'y' => (int) $row['coordinate_y']];
+    }
+
+    /**
      * Итог разведки: центр пятна и честное число новых клеток; если открыто меньше плана —
      * прямо говорит, что рядом всё разведано, и предлагает другие координаты. Legacy Markdown.
      *
-     * @param array{center: array{x:int,y:int}|null, opened: int, biomes: list<string>, radius: int} $patch
+     * @param array{center: array{x:int,y:int}|null, opened: int, biomes: list<string>, radius: int, atLaunch: bool} $patch
      */
     private function formatExplorationResultMessage(
         array $patch,
@@ -311,9 +341,12 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
 
         if ($patch['center'] !== null) {
             $c    = $patch['center'];
-            $msg .= $byCoordinates
-                ? "Робот разведал район вокруг точки *X={$c['x']}, Y={$c['y']}*.\n"
-                : "Робот разведал район вокруг тебя: *X={$c['x']}, Y={$c['y']}*.\n";
+            $msg .= match (true) {
+                $byCoordinates      => "Робот разведал район вокруг точки *X={$c['x']}, Y={$c['y']}*.\n",
+                $patch['atLaunch']  => "Робот разведал район вокруг точки запуска: *X={$c['x']}, Y={$c['y']}*.\n",
+                // Старая задача без сохранённой клетки запуска — центр там, где игрок сейчас.
+                default             => "Робот разведал район вокруг тебя: *X={$c['x']}, Y={$c['y']}*.\n",
+            };
         }
         $msg .= "Новых клеток на карте: *{$opened}*\n";
 

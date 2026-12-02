@@ -18,7 +18,8 @@ use App\Services\Coverage\CommunicationTowerCoverageService;
 
 /**
  * Класс StartRobotExplorationAction.
- * Отвечает за запуск робота-исследователя (пятно вокруг игрока).
+ * Отвечает за запуск робота-исследователя (пятно вокруг точки запуска — клетки игрока при запуске,
+ * task_settings.launch_cell; scout-launch-centre-1202).
  */
 class StartRobotExplorationAction extends BaseAction
 {
@@ -186,7 +187,22 @@ class StartRobotExplorationAction extends BaseAction
             }
         }
 
-        // 10. Создаём новую задачу "ExploringLocationRobot" (пятно вокруг игрока).
+        // 9.5 scout-launch-centre-1202: точка запуска — клетка игрока сейчас. Пятно откроется вокруг неё,
+        //     даже если за часы разведки игрок уйдёт (CompleteRobotExplorationHandler читает launch_cell).
+        $launchCell  = is_numeric($character['cell_number'] ?? null) ? (int) $character['cell_number'] : 0;
+        $launchPoint = $launchCell > 0 ? $this->cellCoords($launchCell) : null;
+        $settings    = [
+            // V18 (ADR-049): какой именно робот запущен — для tier-aware множителя
+            // в CompleteRobotExplorationHandler (T2 Scout открывает больше клеток).
+            'crafted_item_id' => (int) $robotId,
+        ];
+        if ($launchPoint !== null) {
+            $settings['launch_cell'] = $launchCell;
+            $settings['launch_x']    = $launchPoint['x'];
+            $settings['launch_y']    = $launchPoint['y'];
+        }
+
+        // 10. Создаём новую задачу "ExploringLocationRobot" (пятно вокруг точки запуска).
         //     s1-atomicity-04 (C2, C6): через ядро слота и ДО списания прочности; робот
         //     параллелен, но `Refused` не списывает ничего.
         $startTime = new \DateTime();
@@ -199,9 +215,7 @@ class StartRobotExplorationAction extends BaseAction
             'start_time'       => $startTime->format('Y-m-d H:i:s'),
             'end_time'         => $endTime->format('Y-m-d H:i:s'),
             'status'           => 'in_work',
-            // V18 (ADR-049): какой именно робот запущен — для tier-aware множителя
-            // в CompleteRobotExplorationHandler (T2 Scout открывает больше клеток).
-            'task_settings'    => json_encode(['crafted_item_id' => (int) $robotId]),
+            'task_settings'    => json_encode($settings),
         ]);
         if ($outcome !== \App\Services\Db\WriteOutcome::Applied) {
             // Текст ADR-167 — Markdown, а `sendError()` шлёт без parse_mode.
@@ -251,12 +265,7 @@ class StartRobotExplorationAction extends BaseAction
         }
 
         // 12. Формируем ответ
-        $text = "🚀 *Ты запустил робота-исследователя!* 🔍 (разведка вокруг тебя)\n\n"
-            . "🔧 Он будет работать *{$hoursUntilBreakdown} ч.* (Уровень мастерской: {$workshopLevel}).\n\n"
-            . "📉 Осталось:\n"
-            . "   — Роботов: *{$sumQuantity}* шт.\n"
-            . "   — Общей прочности: *{$sumDurability}*\n\n"
-            . "🎉 Удачи в исследовании новых территорий! 🎉";
+        $text = self::launchConfirmationText($launchPoint, $hoursUntilBreakdown, $workshopLevel, $sumQuantity, $sumDurability);
 
         $keyboard = [
             'inline_keyboard' => [
@@ -277,6 +286,47 @@ class StartRobotExplorationAction extends BaseAction
             'parse_mode'   => 'Markdown',
             'reply_markup' => json_encode($keyboard),
         ]);
+    }
+
+    /**
+     * scout-launch-centre-1202: подтверждение запуска называет точку запуска — пятно откроется вокруг неё,
+     * даже если игрок за время разведки уйдёт. Legacy Markdown, парные `*`.
+     *
+     * @param array{x:int,y:int}|null $launchPoint null — клетка игрока не нашлась на карте (тогда без координат)
+     */
+    public static function launchConfirmationText(?array $launchPoint, int $hours, int $workshopLevel, int $robotsLeft, int $durabilityLeft): string
+    {
+        $point = $launchPoint !== null
+            ? "📍 Точка запуска: *X={$launchPoint['x']}, Y={$launchPoint['y']}*. Робот откроет пятно карты вокруг точки запуска, "
+                . "даже если ты за это время уйдёшь.\n\n"
+            : "📍 Робот откроет пятно карты вокруг точки запуска.\n\n";
+
+        return "🚀 *Ты запустил робота-исследователя!* 🔍\n\n"
+            . $point
+            . "🔧 Он будет работать *{$hours} ч.* (Уровень мастерской: {$workshopLevel}).\n\n"
+            . "📉 Осталось:\n"
+            . "   — Роботов: *{$robotsLeft}* шт.\n"
+            . "   — Общей прочности: *{$durabilityLeft}*\n\n"
+            . "🎉 Удачи в исследовании новых территорий! 🎉";
+    }
+
+    /**
+     * Координаты клетки карты по `map.cell_number`; null — клетки нет.
+     *
+     * @return array{x:int,y:int}|null
+     */
+    private function cellCoords(int $cellNumber): ?array
+    {
+        $q   = \Config\Database::connect()->query(
+            'SELECT coordinate_x, coordinate_y FROM map WHERE cell_number = ? LIMIT 1',
+            [$cellNumber]
+        );
+        $row = $q instanceof \CodeIgniter\Database\BaseResult ? $q->getRowArray() : null;
+        if (! is_array($row) || ! is_numeric($row['coordinate_x'] ?? null) || ! is_numeric($row['coordinate_y'] ?? null)) {
+            return null;
+        }
+
+        return ['x' => (int) $row['coordinate_x'], 'y' => (int) $row['coordinate_y']];
     }
 
     /**
