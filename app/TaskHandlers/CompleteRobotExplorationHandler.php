@@ -366,12 +366,12 @@ class CompleteRobotExplorationHandler extends BaseTaskHandler
         if ($range['share'] < 1.0) {
             $ate     = (int) round((1.0 - $range['share']) * 100);
             $ateText = $ate >= 1 ? "*{$ate}%*" : '*меньше 1%*';
-            $road    = $range['distance'] !== null ? "Дорога до точки (*{$range['distance']}* клеток)" : 'Дорога до точки';
+            $road    = $range['distance'] !== null ? "Дорога до точки (*{$range['distance']}* " . RobotService::cellsWord($range['distance']) . ")" : 'Дорога до точки';
             $full    = $plannedCells ?? $cellsToOpen;
             $split   = $this->robotService->rangeHours($hoursSpent, $range['share']);
             $msg    .= "🔋 {$road} съела {$ateText} заряда: в пути *" . RobotService::formatHours($split['road'])
                 . ' ч*, на месте *' . RobotService::formatHours($split['site']) . " ч*; "
-                . "план — *{$cellsToOpen}* клеток вместо *{$full}*.\n";
+                . "план — *{$cellsToOpen}* " . RobotService::cellsWord($cellsToOpen) . " вместо *{$full}*.\n";
         }
 
         if ($opened < $cellsToOpen) {

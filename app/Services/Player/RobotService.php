@@ -219,6 +219,23 @@ final class RobotService
         return str_replace('.', ',', number_format($rounded, 1, '.', ''));
     }
 
+    /**
+     * Слово «клетка», согласованное с числом: `nom` — «264 клетки», `gen` — «из 21 клетки», `loc` — «в 80 клетках».
+     * Тексты дальности (превью, отказ, итог разведки) — robot-range-cost-1202.
+     */
+    public static function cellsWord(int $n, string $case = 'nom'): string
+    {
+        $n    = abs($n);
+        $form = ($n % 10 === 1 && $n % 100 !== 11) ? 'one'
+            : (($n % 10 >= 2 && $n % 10 <= 4 && ($n % 100 < 12 || $n % 100 > 14)) ? 'few' : 'many');
+
+        return match ($case) {
+            'gen'   => $form === 'one' ? 'клетки' : 'клеток',
+            'loc'   => $form === 'one' ? 'клетке' : 'клетках',
+            default => ['one' => 'клетка', 'few' => 'клетки', 'many' => 'клеток'][$form],
+        };
+    }
+
     /** ±N% разброс к итоговому количеству ресурсов добычи. */
     public function gatheringRandomPercent(): int
     {

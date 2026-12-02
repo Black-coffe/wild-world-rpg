@@ -290,7 +290,7 @@ final class RobotRangeLaunchAction extends BaseAction
     public static function previewText(array $plan): string
     {
         $text = "🤖 *Запуск робота-исследователя по координатам*\n\n"
-            . "📍 Цель: *X={$plan['x']}, Y={$plan['y']}* — в *{$plan['distance']}* клетках от тебя.\n";
+            . "📍 Цель: *X={$plan['x']}, Y={$plan['y']}* — в *{$plan['distance']}* " . \App\Services\Player\RobotService::cellsWord($plan['distance'], 'loc') . " от тебя.\n";
 
         if ($plan['share'] < 1.0) {
             $ate  = (int) round((1.0 - $plan['share']) * 100);
@@ -302,7 +302,7 @@ final class RobotRangeLaunchAction extends BaseAction
         }
 
         return $text
-            . "🗺️ Откроет ≈*{$plan['open']}* из *{$plan['planned']}* клеток (уже разведанные не считаются).\n"
+            . "🗺️ Откроет ≈*{$plan['open']}* из *{$plan['planned']}* " . \App\Services\Player\RobotService::cellsWord($plan['planned'], 'gen') . " (уже разведанные не считаются).\n"
             . "⏱ Робот работает *{$plan['hours']} ч*, прочность спишется за весь срок.\n\n"
             . 'Чем дальше точка, тем меньше времени робот проводит на месте. Запустить?';
     }
@@ -320,7 +320,7 @@ final class RobotRangeLaunchAction extends BaseAction
     public static function tooFarText(int $x, int $y, int $distance, int $rangeMax): string
     {
         return "🚫 *Слишком далеко для робота.*\n\n"
-            . "Точка *X={$x}, Y={$y}* — в *{$distance}* клетках от тебя, а робот дотягивается не дальше *{$rangeMax}* клеток: "
+            . "Точка *X={$x}, Y={$y}* — в *{$distance}* " . \App\Services\Player\RobotService::cellsWord($distance, 'loc') . " от тебя, а робот дотягивается не дальше *{$rangeMax}* " . \App\Services\Player\RobotService::cellsWord($rangeMax, 'gen') . ": "
             . "на дорогу дальше не хватит заряда.\n\n"
             . 'Подойди ближе к цели или выбери точку поближе. Робот не запущен, прочность не списана.';
     }
@@ -335,9 +335,9 @@ final class RobotRangeLaunchAction extends BaseAction
             : 'на месте *' . RobotService::formatHours($plan['site']) . ' ч*';
 
         return "🚀 *Робот-исследователь запущен!* 🔍\n\n"
-            . "📍 Цель: *X={$plan['x']}, Y={$plan['y']}* — в *{$plan['distance']}* клетках от тебя.\n"
+            . "📍 Цель: *X={$plan['x']}, Y={$plan['y']}* — в *{$plan['distance']}* " . \App\Services\Player\RobotService::cellsWord($plan['distance'], 'loc') . " от тебя.\n"
             . "⏱ Срок *{$plan['hours']} ч* (Уровень мастерской: {$plan['workshopLevel']}): {$road}.\n"
-            . "🗺️ Откроет ≈*{$plan['open']}* из *{$plan['planned']}* клеток вокруг точки.\n\n"
+            . "🗺️ Откроет ≈*{$plan['open']}* из *{$plan['planned']}* " . \App\Services\Player\RobotService::cellsWord($plan['planned'], 'gen') . " вокруг точки.\n\n"
             . "📉 Осталось:\n"
             . "   — Роботов: *{$robotsLeft}* шт.\n"
             . "   — Общей прочности: *{$durabilityLeft}*\n\n"
