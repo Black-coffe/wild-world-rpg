@@ -249,6 +249,9 @@ class CallbackRoutes extends BaseConfig
         // поэтому robotRepair / robotRepairConfirm не коллизят.
         'robotRepair'                     => \App\Controllers\Telegram\Commands\Actions\Camp\Buildings\Robots\RobotRepairAction::class,
         'robotRepairConfirm'              => \App\Controllers\Telegram\Commands\Actions\Camp\Buildings\Robots\RobotRepairConfirmAction::class,
+        // robot-range-cost-1202 — превью запуска по координатам: `robotRangeGo_<robotId>_<x>_<y>_<d>` / `robotRangeNo`.
+        'robotRangeGo'                    => \App\Controllers\Telegram\Commands\Actions\Camp\Buildings\Robots\RobotRangeLaunchAction::class,
+        'robotRangeNo'                    => \App\Controllers\Telegram\Commands\Actions\Camp\Buildings\Robots\RobotRangeLaunchAction::class,
 
         // === Crafting (Workbench General) ===
         'generalCraft'                    => \App\Controllers\Telegram\Commands\Actions\Craft\WorkbenchGeneral\GeneralCraftingAction::class,

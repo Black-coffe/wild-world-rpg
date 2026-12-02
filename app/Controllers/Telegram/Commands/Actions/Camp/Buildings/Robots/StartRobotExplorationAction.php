@@ -191,16 +191,7 @@ class StartRobotExplorationAction extends BaseAction
         //     даже если за часы разведки игрок уйдёт (CompleteRobotExplorationHandler читает launch_cell).
         $launchCell  = is_numeric($character['cell_number'] ?? null) ? (int) $character['cell_number'] : 0;
         $launchPoint = $launchCell > 0 ? $this->cellCoords($launchCell) : null;
-        $settings    = [
-            // V18 (ADR-049): какой именно робот запущен — для tier-aware множителя
-            // в CompleteRobotExplorationHandler (T2 Scout открывает больше клеток).
-            'crafted_item_id' => (int) $robotId,
-        ];
-        if ($launchPoint !== null) {
-            $settings['launch_cell'] = $launchCell;
-            $settings['launch_x']    = $launchPoint['x'];
-            $settings['launch_y']    = $launchPoint['y'];
-        }
+        $settings    = self::launchSettings((int) $robotId, $launchCell, $launchPoint);
 
         // 10. Создаём новую задачу "ExploringLocationRobot" (пятно вокруг точки запуска).
         //     s1-atomicity-04 (C2, C6): через ядро слота и ДО списания прочности; робот
@@ -292,6 +283,9 @@ class StartRobotExplorationAction extends BaseAction
      * scout-launch-centre-1202: подтверждение запуска называет точку запуска — пятно откроется вокруг неё,
      * даже если игрок за время разведки уйдёт. Legacy Markdown, парные `*`.
      *
+     * robot-range-cost-1202 ask 7: без точки (клетка не нашлась на карте, launch_cell не сохранён) текст нейтральный —
+     * не обещает «точку запуска», ведь пятно откроется у клетки игрока в конце разведки.
+     *
      * @param array{x:int,y:int}|null $launchPoint null — клетка игрока не нашлась на карте (тогда без координат)
      */
     public static function launchConfirmationText(?array $launchPoint, int $hours, int $workshopLevel, int $robotsLeft, int $durabilityLeft): string
@@ -299,7 +293,7 @@ class StartRobotExplorationAction extends BaseAction
         $point = $launchPoint !== null
             ? "📍 Точка запуска: *X={$launchPoint['x']}, Y={$launchPoint['y']}*. Робот откроет пятно карты вокруг точки запуска, "
                 . "даже если ты за это время уйдёшь.\n\n"
-            : "📍 Робот откроет пятно карты вокруг точки запуска.\n\n";
+            : "📍 Робот откроет пятно карты рядом с тобой.\n\n";
 
         return "🚀 *Ты запустил робота-исследователя!* 🔍\n\n"
             . $point
@@ -308,6 +302,31 @@ class StartRobotExplorationAction extends BaseAction
             . "   — Роботов: *{$robotsLeft}* шт.\n"
             . "   — Общей прочности: *{$durabilityLeft}*\n\n"
             . "🎉 Удачи в исследовании новых территорий! 🎉";
+    }
+
+    /**
+     * task_settings запуска «вокруг» (scout-launch-centre-1202; вынесено в robot-range-cost-1202 ask 7 — под тест):
+     * робот и, если клетка игрока нашлась на карте, клетка запуска с её X/Y — пятно откроется вокруг неё.
+     * Нет точки → без launch_cell: completion возьмёт клетку игрока в конце разведки.
+     *
+     * @param array{x:int,y:int}|null $launchPoint
+     *
+     * @return array<string,int>
+     */
+    public static function launchSettings(int $robotId, int $launchCell, ?array $launchPoint): array
+    {
+        $settings = [
+            // V18 (ADR-049): какой именно робот запущен — для tier-aware множителя
+            // в CompleteRobotExplorationHandler (T2 Scout открывает больше клеток).
+            'crafted_item_id' => $robotId,
+        ];
+        if ($launchPoint !== null && $launchCell > 0) {
+            $settings['launch_cell'] = $launchCell;
+            $settings['launch_x']    = $launchPoint['x'];
+            $settings['launch_y']    = $launchPoint['y'];
+        }
+
+        return $settings;
     }
 
     /**

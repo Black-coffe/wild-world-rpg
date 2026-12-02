@@ -180,14 +180,15 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
      *
      * @param array<string,mixed>|null $settings
      */
-    private function launchWithSettings(?array $settings): void
+    private function launchWithSettings(?array $settings, int $hours = 1): void
     {
         $handler = new PatchSpyExploration(new RobotService());
         $prop = new \ReflectionProperty(CompleteRobotExplorationHandler::class, 'playerDetectionService');
         $prop->setValue($handler, new PatchStubDetector());
+        $start = time() - $hours * 3600;
         $handler->handle([
             'id' => 1, 'character_id' => $this->charId, 'telegram_user_id' => $this->tgUserId,
-            'start_time' => date('Y-m-d H:i:s', time() - 3600), 'end_time' => date('Y-m-d H:i:s'),
+            'start_time' => date('Y-m-d H:i:s', $start), 'end_time' => date('Y-m-d H:i:s', $start + $hours * 3600),
             'task_settings' => $settings === null ? null : json_encode($settings),
         ]);
     }
@@ -355,6 +356,77 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         $this->assertStringContainsString('X=200, Y=200', $this->text());
     }
 
+    /**
+     * robot-range-cost-1202 asks 4, 5: доля плана, сохранённая при запуске по дальним координатам,
+     * режет число клеток на завершении (2 ч × 50 = 100 по плану, доля 0.5 → 50), а итог говорит,
+     * сколько съела дорога.
+     */
+    public function testStoredRangeShareCutsThePlanAndTheResultSaysHowMuchTheRoadAte(): void
+    {
+        $since = $this->lastId();
+        $this->launchWithSettings(['coordinates' => ['x' => 50, 'y' => 50], 'crafted_item_id' => 0, 'range_distance' => 80, 'range_share' => 0.5], 2);
+
+        $this->assertCount(50, $this->newCells($since), 'planned 100, the road ate half → 50 on clean ground');
+        $text = $this->text();
+        $this->assertStringContainsString('Новых клеток на карте: *50*', $text);
+        $this->assertStringContainsString('съела *50%*', $text, 'says how much the road ate');
+        $this->assertStringContainsString('*80*', $text, 'names the distance');
+        $this->assertStringContainsString('*100*', $text, 'names the full plan');
+        $this->assertStringNotContainsString('уже разведано', $text, 'the cut is the road, not explored ground');
+    }
+
+    /** ask 4: задача без сохранённой доли (в полёте до выкатки, запуск «вокруг») — полный план, без строки о дороге. */
+    public function testTaskWithoutRangeShareOpensTheFullPlan(): void
+    {
+        $since = $this->lastId();
+        $this->launchWithSettings(['coordinates' => ['x' => 50, 'y' => 50], 'crafted_item_id' => 0], 2);
+
+        $this->assertCount(100, $this->newCells($since));
+        $text = $this->text();
+        $this->assertStringContainsString('Новых клеток на карте: *100*', $text);
+        $this->assertStringNotContainsString('Дорога', $text);
+    }
+
+    /**
+     * robot-range-cost-1202 ask 10: итог делит срок на дорогу и место — на месте H × share, в пути остальное
+     * (2 ч, доля 0.55 → на месте 1,1 ч, в пути 0,9 ч); клеток — пропорционально часам на месте (100 × 0.55 = 55).
+     */
+    public function testResultSplitsTheRunIntoRoadAndOnSiteHours(): void
+    {
+        $since = $this->lastId();
+        $this->launchWithSettings(['coordinates' => ['x' => 50, 'y' => 50], 'range_distance' => 80, 'range_share' => 0.55], 2);
+
+        $this->assertCount(55, $this->newCells($since));
+        $text = $this->text();
+        $this->assertStringContainsString('в пути *0,9 ч*', $text);
+        $this->assertStringContainsString('на месте *1,1 ч*', $text);
+        $this->assertSame(0, substr_count($text, '*') % 2, "Markdown: чётное число «*».\n{$text}");
+    }
+
+    /** ask 10: запуск в пределах дальности не открывает 0 клеток из-за округления — минимум 1, когда план ≥ 1. */
+    public function testTinyShareStillOpensAtLeastOneCell(): void
+    {
+        $since = $this->lastId();
+        $this->launchWithSettings(['coordinates' => ['x' => 50, 'y' => 50], 'range_distance' => 150, 'range_share' => 0.001], 1);
+
+        $this->assertCount(1, $this->newCells($since), 'план 50 × 0.001 = 0.05 → не 0, а 1');
+        $this->assertStringContainsString('Новых клеток на карте: *1*', $this->text());
+    }
+
+    /** Доля вне [0,1] или не число — не раздувает план: 1.7 → 1, мусор → 1. */
+    public function testMalformedRangeShareNeverInflatesThePlan(): void
+    {
+        $since = $this->lastId();
+        $this->launchWithSettings(['coordinates' => ['x' => 50, 'y' => 50], 'range_share' => 1.7], 2);
+        $this->assertCount(100, $this->newCells($since));
+        $this->assertStringNotContainsString('Дорога', $this->text());
+
+        PatchSpyExploration::$texts = [];
+        $since = $this->lastId();
+        $this->launchWithSettings(['coordinates' => ['x' => 40, 'y' => 60], 'range_share' => 'abc'], 1);
+        $this->assertCount(50, $this->newCells($since));
+    }
+
     /** ask 4: совет на проде обновляется миграцией по title_en; повторный прогон — одна строка с новым текстом. */
     public function testTipUpdateMigrationRewritesTheSeededTipOnceAndIsIdempotent(): void
     {
@@ -379,6 +451,25 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
         $rows = $this->conn->table('game_tips')->where('title_en', 'RobotExplorerPatch')->get()->getResultArray();
         $this->assertCount(1, $rows);
         $this->assertStringContainsString('точки запуска', (string) $rows[0]['content']);
+    }
+
+    /** robot-range-cost-1202 ask 8: совет о дальности сеется один раз, рядом с советом о пятне, и снимается down(). */
+    public function testRangeTipSeedIsIdempotent(): void
+    {
+        $this->migration('2026-12-02-100100_SeedRobotExplorerPatchTip', null)->up();
+        $m = $this->migration('2026-12-02-120100_SeedRobotRangeTip', null);
+        $m->up();
+        $m->up();
+
+        $rows = $this->conn->table('game_tips')->where('title_en', 'RobotRangeCost')->get()->getResultArray();
+        $this->assertCount(1, $rows, 'no duplicate tip');
+        $this->assertSame(\App\Database\Migrations\SeedRobotRangeTip::CONTENT, $rows[0]['content']);
+        $this->assertSame('фракции', $rows[0]['tip_type']);
+        $this->assertSame(1, $this->conn->table('game_tips')->where('title_en', 'RobotExplorerPatch')->countAllResults(), 'patch tip untouched');
+
+        $m->down();
+        $this->assertSame(0, $this->conn->table('game_tips')->where('title_en', 'RobotRangeCost')->countAllResults());
+        $this->assertSame(1, $this->conn->table('game_tips')->where('title_en', 'RobotExplorerPatch')->countAllResults());
     }
 
     public function testMaxRadiusDefaultsToSeventy(): void
@@ -440,7 +531,7 @@ final class RobotExplorationPatchTest extends CIUnitTestCase
     {
         $files    = array_map('basename', glob(APPPATH . 'Database/Migrations/*.php') ?: []);
         $prefixes = array_count_values(array_map(static fn (string $f): string => explode('_', $f, 2)[0], $files));
-        foreach (['SeedRobotExplorationMaxRadius', 'SeedRobotExplorerPatchTip', 'SeedExploredMapWindowSize', 'UpdateRobotExplorerPatchTipLaunchPoint'] as $class) {
+        foreach (['SeedRobotExplorationMaxRadius', 'SeedRobotExplorerPatchTip', 'SeedExploredMapWindowSize', 'UpdateRobotExplorerPatchTipLaunchPoint', 'SeedRobotRangeTip'] as $class) {
             $mine = array_values(array_filter($files, static fn (string $f): bool => str_ends_with($f, '_' . $class . '.php')));
             $this->assertCount(1, $mine, $class);
             $prefix = explode('_', $mine[0], 2)[0];

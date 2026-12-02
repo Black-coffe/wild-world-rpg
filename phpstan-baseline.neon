@@ -7303,39 +7303,9 @@ parameters:
 			path: app/Controllers/Telegram/Commands/StartCommand.php
 
 		-
-			message: '#^Cannot access offset ''durability_count'' on array\<int\|string, bool\|float\|int\|object\|string\|null\>\|object\.$#'
-			identifier: offsetAccess.nonOffsetAccessible
-			count: 1
-			path: app/Controllers/Telegram/Commands/StartrobotexplorerCommand.php
-
-		-
-			message: '#^Cannot access offset ''durability_count'' on non\-empty\-array\<int\|string, bool\|float\|int\|object\|string\|null\>\|object\.$#'
-			identifier: offsetAccess.nonOffsetAccessible
-			count: 1
-			path: app/Controllers/Telegram/Commands/StartrobotexplorerCommand.php
-
-		-
 			message: '#^Cannot access offset ''id'' on non\-empty\-array\<int\|string, bool\|float\|int\|object\|string\|null\>\|object\.$#'
 			identifier: offsetAccess.nonOffsetAccessible
-			count: 8
-			path: app/Controllers/Telegram/Commands/StartrobotexplorerCommand.php
-
-		-
-			message: '#^Cannot access offset ''level'' on non\-empty\-array\<int\|string, bool\|float\|int\|object\|string\|null\>\|object\.$#'
-			identifier: offsetAccess.nonOffsetAccessible
-			count: 1
-			path: app/Controllers/Telegram/Commands/StartrobotexplorerCommand.php
-
-		-
-			message: '#^Cannot access offset ''quantity'' on array\<int\|string, bool\|float\|int\|object\|string\|null\>\|object\.$#'
-			identifier: offsetAccess.nonOffsetAccessible
 			count: 2
-			path: app/Controllers/Telegram/Commands/StartrobotexplorerCommand.php
-
-		-
-			message: '#^Cannot access offset ''quantity'' on non\-empty\-array\<int\|string, bool\|float\|int\|object\|string\|null\>\|object\.$#'
-			identifier: offsetAccess.nonOffsetAccessible
-			count: 1
 			path: app/Controllers/Telegram/Commands/StartrobotexplorerCommand.php
 
 		-
