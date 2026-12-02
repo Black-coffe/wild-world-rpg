@@ -1,4 +1,5 @@
 # Robot-scout discovered cells do not show on the map (plan)
+**Shipped:** 2026-12-02, 0527e086
 **Brief:** [brief.md](brief.md) · **Branch:** `vulyk/scout-map-reveal-1202` · **Approved:** «Одобряю (Рекомендую)» + «Окно вокруг игрока (Рекомендую)», 2026-12-02
 
 ## Goal
