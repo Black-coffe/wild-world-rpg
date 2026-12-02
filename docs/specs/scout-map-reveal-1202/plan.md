@@ -52,7 +52,7 @@ Report the real number and the centre. Rename the "random" button and fix its de
   - test first: none: text-only change; existing guide/tip coverage tests must stay green.
   - check: `vendor/bin/phpunit --no-coverage --no-progress tests/unit/[!S]* tests/unit/S[!e]*` and phpstan, `php -l` of the migration
 
-- [ ] S3 Explored-map picture: fixed window around the player - asks: 9
+- [x] S3 Explored-map picture: fixed window around the player - asks: 9
   - files: app/Services/World/ExploredMapService.php, the action/caption that sends it (ExploredMapAction and the /play
     renderer if it uses the service), app/Services/Player/RobotService.php or a World settings reader,
     app/Database/Migrations/2026-12-02-100200_SeedExploredMapWindowSize.php, tests/database/ExploredMapWindowTest.php,
