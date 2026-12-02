@@ -63,3 +63,6 @@ re-validates and stores d/share in task_settings, apply share in CompleteRobotEx
 - Confirm fingerprint is distance + robot id only: a workshop level or range setting change between preview and tap
   launches with other hours / «≈M» than shown. Fix: put hours and `open` in callback data and compare; test: preview
   at L1, set L2, tap old button → no task, fresh preview.
+- Tier-3 2026-12-02: «264 клеток» fixed in 6a951b0c (RobotService::cellsWord, Fable PASS). Same class left:
+  CompleteRobotExplorationHandler «только N из M запланированных» (M = 21 → «запланированной»), and «N клеток» in
+  RecceDroneAction.php:156, DroneScoutCraftedListAction.php:110, VehicleScreenRenderer.php:98.
